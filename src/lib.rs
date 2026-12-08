@@ -27,6 +27,20 @@ pub enum Voicing {
     Legato,
 }
 
+/// Which harmonics exist (coil#7).
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeriesChoice {
+    #[id = "all"]
+    #[name = "All"]
+    All,
+    #[id = "nothirds"]
+    #[name = "No thirds"]
+    NoThirds,
+    #[id = "mobius"]
+    #[name = "Möbius"]
+    Mobius,
+}
+
 #[derive(Params)]
 pub struct CoilParams {
     #[id = "twist"]
@@ -71,6 +85,16 @@ pub struct CoilParams {
     pub cutoff: FloatParam,
     #[id = "reso"]
     pub reso: FloatParam,
+    #[id = "series"]
+    pub series: EnumParam<SeriesChoice>,
+    #[id = "stretch"]
+    pub stretch: FloatParam,
+    #[id = "ripple"]
+    pub ripple: FloatParam,
+    #[id = "ripdens"]
+    pub ripple_density: FloatParam,
+    #[id = "riprate"]
+    pub ripple_rate: FloatParam,
     #[id = "output"]
     pub output: FloatParam,
     #[id = "mts"]
@@ -155,6 +179,21 @@ impl Default for CoilParams {
                 .with_value_to_string(formatters::v2s_f32_hz_then_khz(1))
                 .with_string_to_value(formatters::s2v_f32_hz_then_khz()),
             reso: percent("Resonance", p.reso, 0.0),
+            series: EnumParam::new("Series", p.series),
+            stretch: FloatParam::new("Stretch", p.stretch, FloatRange::Linear { min: -1.0, max: 1.0 })
+                .with_value_to_string(Arc::new(|v| {
+                    if v.abs() < 0.005 {
+                        "0".into()
+                    } else {
+                        format!("{:+.0}", v * 100.0)
+                    }
+                })),
+            ripple: percent("Ripple", p.ripple, 0.0),
+            ripple_density: FloatParam::new("Ripple density", p.ripple_density, FloatRange::Linear { min: 2.0, max: 20.0 })
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+            ripple_rate: FloatParam::new("Ripple sweep", p.ripple_rate, FloatRange::Skewed { min: 0.0, max: 5.0, factor: FloatRange::skew_factor(-2.0) })
+                .with_unit(" Hz")
+                .with_value_to_string(formatters::v2s_f32_rounded(2)),
             output: FloatParam::new("Output", p.output, FloatRange::Linear { min: -24.0, max: 12.0 })
                 .with_smoother(SmoothingStyle::Linear(30.0))
                 .with_unit(" dB")

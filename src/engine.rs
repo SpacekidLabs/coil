@@ -36,6 +36,43 @@ const VOICE_GAIN: f32 = 0.22;
 const BEND_RANGE: f32 = 2.0;
 const SINE_SIZE: usize = 4096;
 
+/// Which harmonics exist (coil#7): all, every third one gone, or only the square-free ones
+/// signed by the Möbius function μ(n).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Series {
+    All,
+    NoThirds,
+    Mobius,
+}
+
+/// μ(n): 0 if a square divides n, else −1 or 1 for an odd or even count of prime factors.
+pub fn mobius(n: usize) -> i32 {
+    let (mut m, mut p, mut k) = (n, 2, 0);
+    while p * p <= m {
+        if m % p == 0 {
+            m /= p;
+            if m % p == 0 {
+                return 0;
+            }
+            k += 1;
+        }
+        p += 1;
+    }
+    if m > 1 {
+        k += 1;
+    }
+    if k % 2 == 1 { -1 } else { 1 }
+}
+
+/// Harmonic n's sign in a series (0 = not there).
+pub fn series_sign(series: Series, n: usize) -> f32 {
+    match series {
+        Series::All => 1.0,
+        Series::NoThirds => if n % 3 == 0 { 0.0 } else { 1.0 },
+        Series::Mobius => mobius(n) as f32,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Poly,
@@ -76,6 +113,13 @@ pub struct Settings {
     pub spread: f32,
     pub cutoff: f32,
     pub reso: f32,
+    pub series: Series,
+    /// −1..1: harmonic n sits at f · n^(1 + 0.08 · stretch) (coil#8).
+    pub stretch: f32,
+    /// 0..1 depth, density ρ, and sweep rate in Hz of the log-comb ripple (coil#9).
+    pub ripple: f32,
+    pub ripple_density: f32,
+    pub ripple_rate: f32,
     pub mts: bool,
 }
 
@@ -103,6 +147,11 @@ impl Default for Settings {
             spread: 0.6,
             cutoff: 18_000.0,
             reso: 0.0,
+            series: Series::All,
+            stretch: 0.0,
+            ripple: 0.0,
+            ripple_density: 9.0,
+            ripple_rate: 0.2,
             mts: true,
         }
     }
@@ -193,8 +242,10 @@ pub struct Snapshot {
     pub level: f32,
     /// Each shown harmonic's turn against a plain harmonic, in cycles (0..1).
     pub offset: [f32; SHOWN],
-    /// Each shown harmonic's level, the fundamental's 1.
+    /// Each shown harmonic's level against the loudest shown (signed: Möbius flips some).
     pub gain: [f32; SHOWN],
+    /// The exponent harmonic n's place is n to.
+    pub stretch: f32,
 }
 
 /// A two-pole low-pass (state-variable, trapezoidal) per channel.
@@ -231,6 +282,7 @@ pub struct Engine {
     pan_r: [f32; HARMONICS],
     pan_spread: f32,
     lfo: f32,
+    ripple_phase: f32,
     wheel: f32,
     bend: f32,
     pedal: bool,
@@ -260,6 +312,7 @@ impl Engine {
             pan_r: [0.0; HARMONICS],
             pan_spread: -1.0,
             lfo: 0.0,
+            ripple_phase: 0.0,
             wheel: 0.0,
             bend: 0.0,
             pedal: false,
@@ -505,6 +558,10 @@ impl Engine {
         let s = self.settings;
         let dt = nf / sr;
         self.lfo = (self.lfo + s.lfo_rate * dt).fract();
+        // The ripple sweeps at its own rate; at rate 0 it rests at its start (a fixed vowel).
+        self.ripple_phase = if s.ripple_rate > 0.0 { (self.ripple_phase + s.ripple_rate * dt).fract() } else { 0.0 };
+        let ripple_phase = self.ripple_phase;
+        let exponent = stretch_exponent(s.stretch);
         let lfo = (TAU * self.lfo).sin();
         let fade_len = (STEAL_FADE * sr).max(1.0);
         let env_k = |secs: f32| (-6.907_755 * dt / secs.max(0.001)).exp();
@@ -548,12 +605,18 @@ impl Engine {
             let v = &mut self.voices[vi];
             let hz = 440.0 * 2f32.powf((v.pitch + bend - 69.0) / 12.0);
             let top = FADE_HI * sr;
-            let count = ((top / hz.max(1.0)) as usize).clamp(1, HARMONICS);
-            // Levels at the end of this step: n^-σ, scaled so the sum of squares is 1.
+            // Harmonics up to the top: n^e · hz < top.
+            let count = ((top / hz.max(1.0)).powf(1.0 / exponent) as usize).clamp(1, HARMONICS);
+            // Levels at the end of this step: sign(n) · n^-σ · ripple(n), scaled so the sum of
+            // squares is 1 (the same loudness in any series, at any ripple).
             let mut target = [0.0f32; HARMONICS];
             let mut sum = 0.0f32;
             for k in 0..count {
-                let g = (-sigma1 * ln[k]).exp();
+                let mut g = series_sign(s.series, k + 1) * (-sigma1 * ln[k]).exp();
+                if s.ripple > 0.0 {
+                    let c = 0.5 + 0.5 * (s.ripple_density * ln[k] - TAU * ripple_phase).cos();
+                    g *= 1.0 - s.ripple + s.ripple * c * c;
+                }
                 target[k] = g;
                 sum += g * g;
             }
@@ -561,7 +624,7 @@ impl Engine {
             let dtau = tau1 - tau0;
             let mut inc = [0.0f32; HARMONICS];
             for k in 0..count {
-                let f = (k as f32 + 1.0) * hz + s.spin * ln[k];
+                let f = (exponent * ln[k]).exp() * hz + s.spin * ln[k];
                 let fade = ((top - f.abs()) / ((FADE_HI - FADE_LO) * sr)).clamp(0.0, 1.0);
                 target[k] *= norm * fade;
                 // Cycles per sample: the harmonic's own, plus the twist's change spread over the step.
@@ -662,7 +725,7 @@ impl Engine {
 
     /// The loudest voice, for the editor.
     fn measure(&mut self) {
-        let mut snap = Snapshot { voices: self.active(), ..Snapshot::default() };
+        let mut snap = Snapshot { voices: self.active(), stretch: stretch_exponent(self.settings.stretch), ..Snapshot::default() };
         let loudest = self
             .voices
             .iter()
@@ -672,15 +735,24 @@ impl Engine {
             snap.tau = v.tau;
             snap.sigma = v.sigma;
             snap.level = (v.amp * (0.25 + 0.75 * v.velocity)).min(1.0);
-            let top = v.gain[0].max(1e-9);
-            for k in 0..SHOWN.min(v.count) {
-                // Turn against a plain harmonic: q_n − n·q_1.
-                snap.offset[k] = (v.q[k] - (k as f32 + 1.0) * v.q[0]).rem_euclid(1.0);
-                snap.gain[k] = (v.gain[k] / top).min(1.0);
+            let shown = SHOWN.min(v.count);
+            let top = v.gain[..shown].iter().fold(1e-9f32, |a, g| a.max(g.abs()));
+            let e = stretch_exponent(self.settings.stretch);
+            snap.stretch = e;
+            for k in 0..shown {
+                // Turn against where a plain (stretched) harmonic would be: q_n − n^e·q_1.
+                let place = (e * self.ln[k]).exp();
+                snap.offset[k] = (v.q[k] - place * v.q[0]).rem_euclid(1.0);
+                snap.gain[k] = (v.gain[k] / top).clamp(-1.0, 1.0);
             }
         }
         self.snapshot = snap;
     }
+}
+
+/// Stretch −1..1 → the exponent harmonic n's place is n to: 0.92 (squeezed) … 1.08 (stretched).
+pub fn stretch_exponent(stretch: f32) -> f32 {
+    1.0 + 0.08 * stretch.clamp(-1.0, 1.0)
 }
 
 #[cfg(test)]
@@ -819,6 +891,55 @@ mod tests {
         e.note_off(48, 0);
         render(&mut e, 3.0);
         assert_eq!(e.active(), 0);
+    }
+
+    #[test]
+    fn the_series_take_harmonics_away() {
+        assert_eq!((1..=12).map(mobius).collect::<Vec<_>>(), [1, -1, -1, 0, -1, 1, -1, 0, 0, 1, -1, 0]);
+        let level = |series: Series, hz: f64| {
+            let mut e = Engine::new(48_000.0, None);
+            e.set(Settings { series, ..quiet() });
+            e.note_on(57, 0, 0.8);
+            let (l, r) = render(&mut e, 1.0);
+            let x = mono(&l, &r);
+            (bin(&x, hz), x.iter().map(|v| v * v).sum::<f32>())
+        };
+        let (third_all, power_all) = level(Series::All, 660.0);
+        let (third_gone, power_gone) = level(Series::NoThirds, 660.0);
+        assert!(third_gone < third_all * 0.01, "harmonic 3 gone");
+        assert!((power_gone / power_all - 1.0).abs() < 0.25, "same loudness: {power_gone} vs {power_all}");
+        let (fourth_mob, _) = level(Series::Mobius, 880.0);
+        let (second_mob, _) = level(Series::Mobius, 440.0);
+        assert!(fourth_mob < second_mob * 0.01, "harmonic 4 is not square-free");
+    }
+
+    #[test]
+    fn stretch_moves_harmonic_n_to_n_to_the_e() {
+        let mut e = Engine::new(48_000.0, None);
+        e.set(Settings { stretch: -1.0, ..quiet() });
+        e.note_on(57, 0, 0.8);
+        let (l, r) = render(&mut e, 1.0);
+        let x = mono(&l, &r);
+        let squeezed = 220.0 * 4f64.powf(0.92);
+        assert!(bin(&x, squeezed) > 5.0 * bin(&x, 880.0), "harmonic 4 pulled in");
+        assert!(bin(&x, 220.0) > 5.0 * bin(&x, 225.0), "the fundamental stays");
+    }
+
+    #[test]
+    fn ripple_shapes_the_levels_and_keeps_loudness() {
+        let run = |ripple: f32| {
+            let mut e = Engine::new(48_000.0, None);
+            e.set(Settings { ripple, ripple_rate: 0.0, bright: 0.8, ..quiet() });
+            e.note_on(45, 0, 0.8);
+            let (l, r) = render(&mut e, 0.5);
+            (e.snapshot.gain, l.iter().chain(&r).map(|v| v * v).sum::<f32>())
+        };
+        let (flat, p0) = run(0.0);
+        let (rippled, p1) = run(1.0);
+        // With ripple some harmonics drop far below their plain level.
+        let dips = (0..SHOWN).filter(|&k| rippled[k].abs() < 0.2 * flat[k].abs()).count();
+        assert!(dips >= 2, "{rippled:?}");
+        assert!((p1 / p0 - 1.0).abs() < 0.3, "{p1} vs {p0}");
     }
 
     #[test]

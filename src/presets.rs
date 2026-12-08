@@ -3,8 +3,8 @@
 //! (Windows) or `~/.local/share/SpaceKidLabs/COIL/Presets` (elsewhere).
 //! A preset sets every knob and the voicing (not MTS-ESP, which follows the setup).
 
-use crate::engine::{Mode, Settings};
-use crate::{CoilParams, Voicing};
+use crate::engine::{Mode, Series, Settings};
+use crate::{CoilParams, SeriesChoice, Voicing};
 use nih_plug::prelude::*;
 use std::fs;
 use std::path::PathBuf;
@@ -35,6 +35,12 @@ pub struct Preset {
     pub spread: f32,
     pub cutoff: f32,
     pub reso: f32,
+    pub series: SeriesChoice,
+    /// −1 squeezed … 1 stretched.
+    pub stretch: f32,
+    pub ripple: f32,
+    pub ripple_density: f32,
+    pub ripple_rate: f32,
     pub output: f32,
 }
 
@@ -61,10 +67,15 @@ const BASE: Preset = Preset {
     spread: 0.6,
     cutoff: 16_000.0,
     reso: 0.0,
+    series: SeriesChoice::All,
+    stretch: 0.0,
+    ripple: 0.0,
+    ripple_density: 9.0,
+    ripple_rate: 0.2,
     output: -3.0,
 };
 
-pub const FACTORY: [Preset; 16] = [
+pub const FACTORY: [Preset; 24] = [
     Preset { name: "First Coil", ..BASE },
     // The five ear-test takes (DIRICHLET, 2026-12-08).
     Preset {
@@ -147,6 +158,48 @@ pub const FACTORY: [Preset; 16] = [
         twist_env: 0.0, twist_wheel: 40.0, bright: 0.78, bright_vel: 0.0,
         attack: 0.003, decay: 0.5, sustain: 0.9, release: 0.2, spread: 0.0, ..BASE
     },
+    // Timbre (coil#7–#10): series, stretch, ripple.
+    Preset {
+        name: "Hollow Thirds",
+        series: SeriesChoice::NoThirds, twist: 25.0, twist_env: 0.0, lfo_rate: 0.15, lfo_depth: 30.0, bright: 0.7,
+        attack: 0.3, decay: 1.0, sustain: 0.9, release: 1.0, spread: 0.6, ..BASE
+    },
+    Preset {
+        name: "Mobius Reed",
+        series: SeriesChoice::Mobius, twist_env: 35.0, twist_decay: 0.3, bright: 0.72, bright_vel: 0.3,
+        attack: 0.03, decay: 0.8, sustain: 0.8, release: 0.3, voicing: Voicing::Legato, glide: 0.06,
+        cutoff: 9000.0, output: 0.0, ..BASE
+    },
+    Preset {
+        name: "Dull Metal",
+        stretch: -0.85, twist_env: 50.0, twist_decay: 0.25, bright: 0.7, bright_env: 0.3, bright_decay: 0.8,
+        attack: 0.001, decay: 1.8, sustain: 0.0, release: 1.0, spread: 0.6, ..BASE
+    },
+    Preset {
+        name: "Gamelan",
+        stretch: 0.8, twist_env: 30.0, twist_decay: 0.4, bright: 0.62, bright_env: 0.4, bright_decay: 1.2,
+        attack: 0.001, decay: 3.0, sustain: 0.0, release: 2.5, spread: 0.8, output: -4.0, ..BASE
+    },
+    Preset {
+        name: "Talking Coil",
+        ripple: 0.9, ripple_density: 9.0, ripple_rate: 0.18, bright: 0.85, twist: 15.0, twist_env: 0.0,
+        lfo_rate: 0.22, lfo_depth: 20.0, attack: 0.05, decay: 1.0, sustain: 0.9, release: 0.5, output: -1.0, ..BASE
+    },
+    Preset {
+        name: "Fixed Vowel",
+        ripple: 0.85, ripple_density: 6.0, ripple_rate: 0.0, bright: 0.82, twist_env: 25.0, twist_decay: 0.5,
+        attack: 0.02, decay: 0.8, sustain: 0.85, release: 0.4, voicing: Voicing::Mono, glide: 0.05, output: 0.0, ..BASE
+    },
+    Preset {
+        name: "Mobius Phaser",
+        series: SeriesChoice::Mobius, ripple: 0.7, ripple_density: 14.0, ripple_rate: 0.6, bright: 0.8,
+        twist_env: 0.0, attack: 0.4, decay: 1.0, sustain: 1.0, release: 1.5, spread: 0.85, output: -2.0, ..BASE
+    },
+    Preset {
+        name: "Bent Bells",
+        stretch: 0.55, spin: 1.5, series: SeriesChoice::NoThirds, twist_env: 40.0, twist_decay: 0.3, bright: 0.7,
+        attack: 0.001, decay: 4.0, sustain: 0.0, release: 3.0, spread: 0.9, output: -4.0, ..BASE
+    },
 ];
 
 /// The engine's settings for these values.
@@ -177,6 +230,15 @@ pub fn settings(p: &Preset, mts: bool) -> Settings {
         spread: p.spread,
         cutoff: p.cutoff,
         reso: p.reso,
+        series: match p.series {
+            SeriesChoice::All => Series::All,
+            SeriesChoice::NoThirds => Series::NoThirds,
+            SeriesChoice::Mobius => Series::Mobius,
+        },
+        stretch: p.stretch,
+        ripple: p.ripple,
+        ripple_density: p.ripple_density,
+        ripple_rate: p.ripple_rate,
         mts,
     }
 }
@@ -222,6 +284,10 @@ macro_rules! each_float {
         $m!(spread, "spread");
         $m!(cutoff, "cutoff");
         $m!(reso, "reso");
+        $m!(stretch, "stretch");
+        $m!(ripple, "ripple");
+        $m!(ripple_density, "ripple_density");
+        $m!(ripple_rate, "ripple_rate");
         $m!(output, "output");
     };
 }
@@ -235,6 +301,7 @@ pub fn apply_named(setter: &ParamSetter, params: &CoilParams, preset: &Preset, n
     }
     each_float!(go);
     set(setter, &params.voicing, preset.voicing);
+    set(setter, &params.series, preset.series);
     if let Ok(mut current) = params.preset.write() {
         *current = name.to_owned();
     }
@@ -242,7 +309,7 @@ pub fn apply_named(setter: &ParamSetter, params: &CoilParams, preset: &Preset, n
 
 /// The knobs as they are now.
 pub fn capture(params: &CoilParams) -> Preset {
-    let mut p = Preset { name: "", voicing: params.voicing.value(), ..BASE };
+    let mut p = Preset { name: "", voicing: params.voicing.value(), series: params.series.value(), ..BASE };
     macro_rules! go {
         ($f:ident, $k:literal) => {
             p.$f = params.$f.value()
@@ -264,11 +331,20 @@ fn voicing_id(v: Voicing) -> &'static str {
     }
 }
 
+fn series_id(v: SeriesChoice) -> &'static str {
+    match v {
+        SeriesChoice::All => "all",
+        SeriesChoice::NoThirds => "no_thirds",
+        SeriesChoice::Mobius => "mobius",
+    }
+}
+
 pub fn to_json(name: &str, p: &Preset) -> String {
     let mut m = serde_json::Map::new();
     m.insert("plugin".into(), "COIL".into());
     m.insert("name".into(), name.into());
     m.insert("voicing".into(), voicing_id(p.voicing).into());
+    m.insert("series".into(), series_id(p.series).into());
     macro_rules! go {
         ($f:ident, $k:literal) => {
             m.insert($k.into(), serde_json::json!(p.$f))
@@ -285,6 +361,9 @@ fn range(key: &str) -> (f32, f32) {
         "twist_env" => (-200.0, 200.0),
         "twist_decay" | "bright_decay" => (0.02, 10.0),
         "spin" => (-10.0, 10.0),
+        "stretch" => (-1.0, 1.0),
+        "ripple_density" => (2.0, 20.0),
+        "ripple_rate" => (0.0, 5.0),
         "lfo_rate" => (0.02, 20.0),
         "bright_env" => (-1.0, 1.0),
         "attack" => (0.001, 5.0),
@@ -309,6 +388,11 @@ pub fn from_json(text: &str) -> Option<Saved> {
         Some("mono") => Voicing::Mono,
         Some("legato") => Voicing::Legato,
         _ => Voicing::Poly,
+    };
+    p.series = match v.get("series").and_then(|c| c.as_str()) {
+        Some("no_thirds") => SeriesChoice::NoThirds,
+        Some("mobius") => SeriesChoice::Mobius,
+        _ => SeriesChoice::All,
     };
     macro_rules! go {
         ($f:ident, $k:literal) => {{
@@ -434,6 +518,15 @@ pub fn random(mut r: impl FnMut() -> f32, name: &'static str) -> Preset {
         spread: pick(r(), 0.2, 0.9),
         cutoff: exp(r(), 3000.0, 18_000.0),
         reso: pick(r(), 0.0, 0.3),
+        series: match (r() * 3.0) as u32 {
+            0 => SeriesChoice::All,
+            1 => SeriesChoice::NoThirds,
+            _ => SeriesChoice::Mobius,
+        },
+        stretch: if r() < 0.5 { 0.0 } else { pick(r(), -1.0, 1.0) },
+        ripple: if r() < 0.5 { 0.0 } else { pick(r(), 0.3, 0.9) },
+        ripple_density: pick(r(), 4.0, 16.0),
+        ripple_rate: if r() < 0.3 { 0.0 } else { exp(r(), 0.05, 1.5) },
         output: -4.0,
     }
 }

@@ -17,13 +17,17 @@ Every note is a sum of harmonics. Harmonic *n* has the level *n*^−σ and its p
 - **Spin**: a steady twist speed. Harmonic *n* sits Spin · log *n* Hz off its place for as long as
   the note holds, so held notes beat and ring inharmonic.
 - **Bright** (σ): up keeps the high harmonics loud, down is dark. Own envelope and velocity.
+- **Timbre**: **Series** picks which harmonics exist (All, No thirds, or Möbius: only the
+  square-free ones, signed by μ(n)); **Stretch** pulls the harmonics in (dull metal) or spreads
+  them out (bells); **Ripple** carves formants across them that sweep at their own rate
+  (Density, Sweep; Sweep 0 = a fixed vowel).
 - Amp ADSR, Poly / Mono / Legato with Glide, stereo Spread, a low-pass filter, MTS-ESP tuning,
   pitch bend (±2), mod wheel, sustain pedal.
 
 The window shows harmonics 1–16 as strands across the width, each as thick as it is loud,
 sliding as it twists.
 
-16 factory presets, including the five DIRICHLET ear-test sounds. **SAVE** stores the faders as
+24 factory presets, including the five DIRICHLET ear-test sounds. **SAVE** stores the faders as
 your own preset in `~/Library/Audio/Presets/SpaceKidLabs/COIL`
 (`%APPDATA%\Audio\Presets\SpaceKidLabs\COIL` on Windows).
 

@@ -10,6 +10,7 @@ pub struct View {
     tau: AtomicU32,
     sigma: AtomicU32,
     level: AtomicU32,
+    stretch: AtomicU32,
     offset: Vec<AtomicU32>,
     gain: Vec<AtomicU32>,
     mts: AtomicBool,
@@ -22,6 +23,7 @@ impl Default for View {
             tau: AtomicU32::new(0),
             sigma: AtomicU32::new(0),
             level: AtomicU32::new(0),
+            stretch: AtomicU32::new(1f32.to_bits()),
             offset: (0..SHOWN).map(|_| AtomicU32::new(0)).collect(),
             gain: (0..SHOWN).map(|_| AtomicU32::new(0)).collect(),
             mts: AtomicBool::new(false),
@@ -44,6 +46,7 @@ impl View {
         put(&self.tau, s.tau);
         put(&self.sigma, s.sigma);
         put(&self.level, s.level);
+        put(&self.stretch, s.stretch);
         for k in 0..SHOWN {
             put(&self.offset[k], s.offset[k]);
             put(&self.gain[k], s.gain[k]);
@@ -58,6 +61,7 @@ impl View {
             tau: get(&self.tau),
             sigma: get(&self.sigma),
             level: get(&self.level),
+            stretch: get(&self.stretch),
             ..Snapshot::default()
         };
         for k in 0..SHOWN {

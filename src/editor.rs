@@ -3,11 +3,11 @@
 //! harmonic n slides by log n, so the strands drift apart and line up again. Below, one row of
 //! vertical faders in five groups. Laid out at 1160 × 780 and zoomed to the window.
 
-use crate::engine::{Snapshot, SHOWN};
+use crate::engine::{series_sign, stretch_exponent, Series, Snapshot, SHOWN};
 use crate::presets::{self, Library, FACTORY};
 use crate::update_check::{BannerStyle, UpdateCheck};
 use crate::view::View;
-use crate::{CoilParams, Voicing};
+use crate::{CoilParams, SeriesChoice, Voicing};
 use nih_plug::prelude::*;
 use nih_plug_egui::{create_egui_editor, egui::*, EguiState};
 use std::{f32::consts::TAU, sync::Arc, time::Duration};
@@ -20,10 +20,13 @@ const TRACK: Color32 = Color32::from_rgb(207, 200, 187);
 const GREY: Color32 = Color32::from_rgb(128, 122, 112);
 const FAINT: Color32 = Color32::from_rgb(190, 183, 171);
 
-pub const WIDTH: f32 = 1160.;
+pub const WIDTH: f32 = 1320.;
 pub const HEIGHT: f32 = 780.;
-const MIN_WIDTH: f32 = 812.;
-const MAX_WIDTH: f32 = 2320.;
+const MIN_WIDTH: f32 = 924.;
+const MAX_WIDTH: f32 = 2640.;
+/// Left margin and the width everything sits in.
+const MARGIN: f32 = 36.;
+const CONTENT_W: f32 = WIDTH - 2. * MARGIN;
 
 /// The user's presets shown in the menu.
 const USER_ROWS: usize = 24;
@@ -180,7 +183,7 @@ fn fader<P: Param>(ui: &mut Ui, setter: &ParamSetter, p: &P, x: f32, top: f32, b
     let active = response.hovered() || response.dragged();
     let cap = Rect::from_center_size(pos2(x, y), vec2(if active { 32. } else { 28. }, 12.));
     painter.rect_filled(cap, 0, if accent { ORANGE } else { INK });
-    text(ui, pos2(x, bottom + 22.), Align2::CENTER_CENTER, label, 11., INK);
+    text(ui, pos2(x, bottom + 22.), Align2::CENTER_CENTER, label, 10., INK);
     text(ui, pos2(x, bottom + 38.), Align2::CENTER_CENTER, p.normalized_value_to_string(v, true), 10., if active { ORANGE } else { GREY });
     response
         .on_hover_cursor(CursorIcon::ResizeVertical)
@@ -292,12 +295,12 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
     .into_iter()
     .enumerate()
     {
-        if button(ui, rect(744. + i as f32 * 84., 36., 78., 32.), label, voicing == v, label).on_hover_text(hint).clicked() {
+        if button(ui, rect(904. + i as f32 * 84., 36., 78., 32.), label, voicing == v, label).on_hover_text(hint).clicked() {
             set(setter, &p.voicing, v);
         }
     }
     let mts_on = p.mts_esp.value();
-    if button(ui, rect(1004., 36., 90., 32.), "MTS-ESP", mts_on, "mts")
+    if button(ui, rect(1164., 36., 90., 32.), "MTS-ESP", mts_on, "mts")
         .on_hover_text(if !mts_on {
             "Off: keys play 12-TET."
         } else if mts {
@@ -309,92 +312,99 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
     {
         set(setter, &p.mts_esp, !mts_on);
     }
-    button(ui, rect(1098., 36., 32., 32.), "?", false, "help").on_hover_text(
+    button(ui, rect(1252., 36., 32., 32.), "?", false, "help").on_hover_text(
         "COIL · each harmonic n of a note has the level n^-σ and its phase turned by τ·log n\n\
          (the Dirichlet series n^-s with s = σ + iτ, used as a waveform).\n\n\
          TWIST is τ. A held twist barely changes the sound; while it MOVES the harmonics chirp\n\
          apart by log n and snap back. Its envelope, velocity, the mod wheel and the LFO move it.\n\
          SPIN is a steady twist speed: harmonic n sits Spin · log n Hz off, so held notes beat.\n\
-         BRIGHT is σ: up keeps the high harmonics loud. It has its own envelope and velocity.\n\n\
+         BRIGHT is σ: up keeps the high harmonics loud. It has its own envelope and velocity.\n\
+         TIMBRE: SERIES picks which harmonics exist (all, no thirds, or Möbius: square-free, signed);\n\
+         STRETCH squeezes them in (metal) or spreads them out (bells); RIPPLE carves sweeping formants.\n\n\
          The strands: harmonic 1 (orange) to 16, each as thick as it is loud, sliding as it twists.",
     );
     if mts && mts_on {
-        text(ui, at(1049., 78.), Align2::CENTER_CENTER, "MASTER FOUND", 9., ORANGE);
+        text(ui, at(1209., 78.), Align2::CENTER_CENTER, "MASTER FOUND", 9., ORANGE);
     }
 
     // ── Strands ─────────────────────────────────────────────
-    let area = rect(36., 92., 1094., 450.);
+    let area = rect(MARGIN, 92., CONTENT_W, 450.);
     draw_strands(ui, area, p, st, snap);
 
     // ── Faders ──────────────────────────────────────────────
     let top = 604.;
     let bottom = 724.;
     let gap = 22.;
-    let pitch = (1094. - 4. * gap) / 21.;
-    let mut x = 36. + pitch * 0.5;
-    let mut slot = 0usize;
-    let mut next = |group_start: bool| {
-        if group_start && slot > 0 {
-            x += gap;
+    let series_w = 78.;
+    let count = 25.;
+    let pitch = (CONTENT_W - 5. * gap - series_w) / count;
+    // (fader, label, hint, orange cap, from the middle, starts a group)
+    let rows: [(&FloatParam, &str, &str, bool, bool, Option<&str>); 25] = [
+        (&p.twist, "TWIST", "τ at rest. Heard when it moves: try the LFO or the wheel.", true, false, Some("TWIST")),
+        (&p.twist_env, "ENV", "Twist added at each note's start, unwinding over Decay: a chirp.", true, true, None),
+        (&p.twist_decay, "DECAY", "How long the twist envelope takes to unwind.", true, false, None),
+        (&p.twist_vel, "VEL", "Twist added by playing harder, held for the whole note.", true, false, None),
+        (&p.twist_wheel, "WHEEL", "Twist added by the mod wheel: move the wheel to hear it chirp.", true, false, None),
+        (&p.spin, "SPIN", "Steady twist speed: harmonic n sits Spin · log n Hz off. Held notes beat and ring.", true, true, None),
+        (&p.lfo_rate, "RATE", "How fast the LFO winds and unwinds the twist.", false, false, Some("LFO")),
+        (&p.lfo_depth, "DEPTH", "How far the LFO turns the twist each way.", false, false, None),
+        (&p.bright, "BRIGHT", "σ: up keeps the high harmonics loud, down is dark.", false, false, Some("BRIGHT")),
+        (&p.bright_env, "ENV", "Brighter (up) or darker (down) at each note's start, fading over Decay.", false, true, None),
+        (&p.bright_decay, "DECAY", "How long the bright envelope takes to fade.", false, false, None),
+        (&p.bright_vel, "VEL", "Brighter when played harder.", false, false, None),
+        (&p.stretch, "STRETCH", "Where the harmonics sit: down pulls them in (dull metal), up spreads them out (bells). Middle: normal.", false, true, Some("TIMBRE")),
+        (&p.ripple, "RIPPLE", "Formants: a ripple across the harmonics (vowel-ish, phaser-like). 0 = off.", false, false, None),
+        (&p.ripple_density, "DENSITY", "How close together the ripple's formants are.", false, false, None),
+        (&p.ripple_rate, "SWEEP", "How fast the formants sweep. 0 holds them still: a fixed vowel.", false, false, None),
+        (&p.attack, "A", "Attack.", false, false, Some("AMP")),
+        (&p.decay, "D", "Decay to the sustain level.", false, false, None),
+        (&p.sustain, "S", "Sustain level while the key is held.", false, false, None),
+        (&p.release, "R", "Release after the key lets go.", false, false, None),
+        (&p.glide, "GLIDE", "Mono and Legato: how long a slide between keys takes.", false, false, None),
+        (&p.spread, "SPREAD", "Harmonics spread left and right.", false, false, Some("OUT")),
+        (&p.cutoff, "FILTER", "Low-pass filter after the coil.", false, false, None),
+        (&p.reso, "RESO", "The filter's resonance.", false, false, None),
+        (&p.output, "OUT", "Level. A soft limit keeps it under 0 dB.", false, false, None),
+    ];
+    let mut x = MARGIN + pitch * 0.5;
+    for (i, (param, label, hint, accent, bipolar, group)) in rows.into_iter().enumerate() {
+        if let Some(name) = group {
+            if i > 0 {
+                x += gap;
+            }
+            text(ui, at(x - 14., top - 22.), Align2::LEFT_CENTER, name, 13., ORANGE);
+            if name == "TIMBRE" {
+                // The series switch: which harmonics exist.
+                let series = p.series.value();
+                for (j, (label, v, hint)) in [
+                    ("ALL", SeriesChoice::All, "Every harmonic."),
+                    ("NO 3RDS", SeriesChoice::NoThirds, "Every third harmonic gone: hollow."),
+                    ("MÖBIUS", SeriesChoice::Mobius, "Only square-free harmonics, each signed by the Möbius function μ(n): reedy, odd."),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let r = rect(x - pitch * 0.5, top - 4. + j as f32 * 40., series_w - 8., 32.);
+                    let on = series == v;
+                    let resp = ui.interact(r, ui.id().with(("series", j)), Sense::click());
+                    if on {
+                        ui.painter().rect_filled(r, 0, INK);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 0, TRACK.gamma_multiply(0.6));
+                    }
+                    ui.painter().rect_stroke(r, 0, Stroke::new(1.5, INK), StrokeKind::Inside);
+                    text(ui, r.center(), Align2::CENTER_CENTER, label, 11., if on { PAPER } else { INK });
+                    if resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).clicked() {
+                        set(setter, &p.series, v);
+                    }
+                }
+                text(ui, at(x - pitch * 0.5 + (series_w - 8.) * 0.5, bottom + 22.), Align2::CENTER_CENTER, "SERIES", 11., INK);
+                x += series_w;
+            }
         }
-        let here = x;
+        fader(ui, setter, param, o.x + x, o.y + top, o.y + bottom, label, hint, accent, bipolar);
         x += pitch;
-        slot += 1;
-        here
-    };
-    let group = |ui: &Ui, x: f32, name: &str| text(ui, at(x - 14., top - 22.), Align2::LEFT_CENTER, name, 13., ORANGE);
-
-    let fx = next(true);
-    group(ui, fx, "TWIST");
-    fader(ui, setter, &p.twist, o.x + fx, o.y + top, o.y + bottom, "TWIST", "τ at rest. Heard when it moves: try the LFO or the wheel.", true, false);
-    let fx = next(false);
-    fader(ui, setter, &p.twist_env, o.x + fx, o.y + top, o.y + bottom, "ENV", "Twist added at each note's start, unwinding over Decay: a chirp.", true, true);
-    let fx = next(false);
-    fader(ui, setter, &p.twist_decay, o.x + fx, o.y + top, o.y + bottom, "DECAY", "How long the twist envelope takes to unwind.", true, false);
-    let fx = next(false);
-    fader(ui, setter, &p.twist_vel, o.x + fx, o.y + top, o.y + bottom, "VEL", "Twist added by playing harder, held for the whole note.", true, false);
-    let fx = next(false);
-    fader(ui, setter, &p.twist_wheel, o.x + fx, o.y + top, o.y + bottom, "WHEEL", "Twist added by the mod wheel: move the wheel to hear it chirp.", true, false);
-    let fx = next(false);
-    fader(ui, setter, &p.spin, o.x + fx, o.y + top, o.y + bottom, "SPIN", "Steady twist speed: harmonic n sits Spin · log n Hz off. Held notes beat and ring.", true, true);
-
-    let fx = next(true);
-    group(ui, fx, "LFO");
-    fader(ui, setter, &p.lfo_rate, o.x + fx, o.y + top, o.y + bottom, "RATE", "How fast the LFO winds and unwinds the twist.", false, false);
-    let fx = next(false);
-    fader(ui, setter, &p.lfo_depth, o.x + fx, o.y + top, o.y + bottom, "DEPTH", "How far the LFO turns the twist each way.", false, false);
-
-    let fx = next(true);
-    group(ui, fx, "BRIGHT");
-    fader(ui, setter, &p.bright, o.x + fx, o.y + top, o.y + bottom, "BRIGHT", "σ: up keeps the high harmonics loud, down is dark.", false, false);
-    let fx = next(false);
-    fader(ui, setter, &p.bright_env, o.x + fx, o.y + top, o.y + bottom, "ENV", "Brighter (up) or darker (down) at each note's start, fading over Decay.", false, true);
-    let fx = next(false);
-    fader(ui, setter, &p.bright_decay, o.x + fx, o.y + top, o.y + bottom, "DECAY", "How long the bright envelope takes to fade.", false, false);
-    let fx = next(false);
-    fader(ui, setter, &p.bright_vel, o.x + fx, o.y + top, o.y + bottom, "VEL", "Brighter when played harder.", false, false);
-
-    let fx = next(true);
-    group(ui, fx, "AMP");
-    fader(ui, setter, &p.attack, o.x + fx, o.y + top, o.y + bottom, "A", "Attack.", false, false);
-    let fx = next(false);
-    fader(ui, setter, &p.decay, o.x + fx, o.y + top, o.y + bottom, "D", "Decay to the sustain level.", false, false);
-    let fx = next(false);
-    fader(ui, setter, &p.sustain, o.x + fx, o.y + top, o.y + bottom, "S", "Sustain level while the key is held.", false, false);
-    let fx = next(false);
-    fader(ui, setter, &p.release, o.x + fx, o.y + top, o.y + bottom, "R", "Release after the key lets go.", false, false);
-    let fx = next(false);
-    fader(ui, setter, &p.glide, o.x + fx, o.y + top, o.y + bottom, "GLIDE", "Mono and Legato: how long a slide between keys takes.", false, false);
-
-    let fx = next(true);
-    group(ui, fx, "OUT");
-    fader(ui, setter, &p.spread, o.x + fx, o.y + top, o.y + bottom, "SPREAD", "Harmonics spread left and right.", false, false);
-    let fx = next(false);
-    fader(ui, setter, &p.cutoff, o.x + fx, o.y + top, o.y + bottom, "FILTER", "Low-pass filter after the coil.", false, false);
-    let fx = next(false);
-    fader(ui, setter, &p.reso, o.x + fx, o.y + top, o.y + bottom, "RESO", "The filter's resonance.", false, false);
-    let fx = next(false);
-    fader(ui, setter, &p.output, o.x + fx, o.y + top, o.y + bottom, "OUT", "Level. A soft limit keeps it under 0 dB.", false, false);
+    }
 
     // Preset list, over everything: the factory set, and the user's beside it.
     if st.menu {
@@ -402,48 +412,69 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
     }
 }
 
-/// The strands: harmonic n as a wave across the width with n times as many waves as the first,
-/// turned by its twist offset, as thick and tall as it is loud. Live while notes play; at rest,
-/// a pale preview of the faders' twist and brightness.
+/// The strands: harmonic n as a wave across the width, with as many waves as its place
+/// (n, or n^e when stretched), turned by its twist offset, as thick and tall as it is loud and
+/// flipped when Möbius makes it negative. Harmonics the series leaves out are dotted. Live while
+/// notes play; at rest, a pale preview of the faders.
 fn draw_strands(ui: &Ui, area: Rect, p: &CoilParams, st: &mut Ui_, snap: &Snapshot) {
     let painter = ui.painter_at(area.expand(4.));
     let playing = snap.voices > 0 && snap.level > 0.0005;
-    // At rest: the faders' own twist and brightness.
-    let sigma = if playing { snap.sigma } else { crate::sigma(p.bright.value()) };
-    let tau = if playing { snap.tau } else { p.twist.value() };
+    let settings = p.settings();
+    let sigma = if playing { snap.sigma } else { settings.bright };
+    let tau = if playing { snap.tau } else { settings.twist };
+    let exponent = if playing { snap.stretch } else { stretch_exponent(settings.stretch) };
     let mut gain = [0.0f32; SHOWN];
     let mut offset = [0.0f32; SHOWN];
+    let mut peak = 1e-9f32;
     for k in 0..SHOWN {
         let n = (k + 1) as f32;
         if playing {
             gain[k] = snap.gain[k];
             offset[k] = snap.offset[k];
         } else {
-            gain[k] = n.powf(-sigma);
+            let mut g = series_sign(settings.series, k + 1) * n.powf(-sigma);
+            if settings.ripple > 0.0 {
+                let c = 0.5 + 0.5 * (settings.ripple_density * n.ln()).cos();
+                g *= 1.0 - settings.ripple + settings.ripple * c * c;
+            }
+            gain[k] = g;
             offset[k] = (-tau * n.ln() / TAU).rem_euclid(1.0);
         }
+        peak = peak.max(gain[k].abs());
     }
     let level = if playing { (snap.level * 1.6).min(1.0) } else { 0.0 };
     for k in 0..SHOWN {
-        let want = gain[k].sqrt() * (0.25 + 0.75 * level);
+        let want = (gain[k].abs() / peak).sqrt() * (0.25 + 0.75 * level);
         st.shown[k] = if want > st.shown[k] { want } else { st.shown[k] * 0.92 + want * 0.08 };
     }
     let lane = area.height() / SHOWN as f32;
     let left = area.min.x + 22.;
     let width = area.max.x - left;
-    let points = 420;
+    let points = 480;
     for k in 0..SHOWN {
         let n = (k + 1) as f32;
         let y0 = area.min.y + (k as f32 + 0.5) * lane;
+        let label_color = if k == 0 { ORANGE } else { GREY };
+        if series_sign(settings.series, k + 1) == 0.0 {
+            // Left out by the series: a dotted rest line.
+            let mut xx = left;
+            while xx < area.max.x {
+                painter.line_segment([pos2(xx, y0), pos2((xx + 4.).min(area.max.x), y0)], Stroke::new(1., FAINT));
+                xx += 10.;
+            }
+            text(ui, pos2(area.min.x + 6., y0), Align2::RIGHT_CENTER, k + 1, 10., FAINT);
+            continue;
+        }
         let h = st.shown[k];
-        let amp = (lane * 0.46) * h.max(0.04);
+        let sign = if gain[k] < 0.0 { -1.0 } else { 1.0 };
+        let amp = (lane * 0.46) * h.max(0.04) * sign;
         let stroke_w = 0.8 + 4.2 * h;
         let color = match (k, playing) {
             (0, _) => ORANGE,
             (_, true) => INK,
             (_, false) => INK.gamma_multiply(0.55),
         };
-        let waves = 2.0 * n;
+        let waves = 2.0 * n.powf(exponent);
         let line: Vec<Pos2> = (0..=points)
             .map(|i| {
                 let u = i as f32 / points as f32;
@@ -451,12 +482,17 @@ fn draw_strands(ui: &Ui, area: Rect, p: &CoilParams, st: &mut Ui_, snap: &Snapsh
             })
             .collect();
         painter.add(Shape::line(line, Stroke::new(stroke_w, color)));
-        text(ui, pos2(area.min.x + 6., y0), Align2::RIGHT_CENTER, k + 1, 10., if k == 0 { ORANGE } else { GREY });
+        text(ui, pos2(area.min.x + 6., y0), Align2::RIGHT_CENTER, k + 1, 10., label_color);
     }
+    let series = match settings.series {
+        Series::All => "",
+        Series::NoThirds => " · NO 3RDS",
+        Series::Mobius => " · MÖBIUS",
+    };
     let status = if playing {
-        format!("TWIST {:.0} · σ {:.2} · {} {}", snap.tau, snap.sigma, snap.voices, if snap.voices == 1 { "VOICE" } else { "VOICES" })
+        format!("TWIST {:.0} · σ {:.2}{series} · {} {}", snap.tau, snap.sigma, snap.voices, if snap.voices == 1 { "VOICE" } else { "VOICES" })
     } else {
-        format!("TWIST {:.0} · σ {:.2} · PLAY A NOTE", tau, sigma)
+        format!("TWIST {:.0} · σ {:.2}{series} · PLAY A NOTE", tau, sigma)
     };
     text(ui, pos2(area.max.x, area.max.y + 14.), Align2::RIGHT_CENTER, status, 10., GREY);
     text(ui, pos2(area.min.x - 6., area.max.y + 14.), Align2::LEFT_CENTER,
@@ -604,8 +640,8 @@ mod tests {
 
     #[test]
     fn the_corner_keeps_the_shape_and_limits() {
-        assert_eq!(window_size_for(1160.), (1160, 780));
-        assert_eq!(window_size_for(10.), (812, 546));
-        assert_eq!(window_size_for(9000.), (2320, 1560));
+        assert_eq!(window_size_for(1320.), (1320, 780));
+        assert_eq!(window_size_for(10.), (924, 546));
+        assert_eq!(window_size_for(9000.), (2640, 1560));
     }
 }
