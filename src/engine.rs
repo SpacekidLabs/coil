@@ -170,6 +170,8 @@ struct Pending {
     channel: u8,
     pitch: f32,
     velocity: f32,
+    /// Its key already went up during the steal fade.
+    released: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -416,34 +418,40 @@ impl Engine {
         }
     }
 
+    /// A key went up. Mono and Legato first go back to a key still held; then, in every voicing,
+    /// any voice still holding this key lets go. (Voices started in another voicing, before a
+    /// preset change or a POLY/MONO/LEGATO switch, end too: coil#11.)
     pub fn note_off(&mut self, note: u8, channel: u8) {
-        let pedal = self.pedal;
-        let let_go = |v: &mut Voice| {
-            v.held = false;
-            if pedal {
-                v.sustained = true;
-            } else {
-                v.stage = Stage::Release;
-            }
-        };
-        if self.settings.mode == Mode::Poly {
-            for v in self.voices.iter_mut() {
-                if v.on && v.held && v.note == note && v.channel == channel {
-                    let_go(v);
+        if self.settings.mode != Mode::Poly {
+            let was_top = self.stack.last().is_some_and(|k| k.0 == note && k.1 == channel);
+            self.stack.retain(|k| !(k.0 == note && k.1 == channel));
+            if was_top {
+                if let Some(&(n, c, p, vel)) = self.stack.last() {
+                    // Back to the key still held: glide there, no new attack. Voice 0 now
+                    // plays that key, so the loop below leaves it alone.
+                    self.mono_play(n, c, p, vel, true);
                 }
             }
-            return;
         }
-        let was_top = self.stack.last().is_some_and(|k| k.0 == note && k.1 == channel);
-        self.stack.retain(|k| !(k.0 == note && k.1 == channel));
-        if !was_top {
-            return;
+        let pedal = self.pedal;
+        for v in self.voices.iter_mut() {
+            if let Some(p) = v.pending.as_mut() {
+                if p.note == note && p.channel == channel {
+                    p.released = true;
+                }
+            }
+            if v.on && v.held && v.note == note && v.channel == channel {
+                Self::let_go(v, pedal);
+            }
         }
-        if let Some(&(n, c, p, vel)) = self.stack.last() {
-            // Back to the key still held: glide there, no new attack.
-            self.mono_play(n, c, p, vel, true);
-        } else if self.voices[0].on {
-            let_go(&mut self.voices[0]);
+    }
+
+    fn let_go(v: &mut Voice, pedal: bool) {
+        v.held = false;
+        if pedal {
+            v.sustained = true;
+        } else {
+            v.stage = Stage::Release;
         }
     }
 
@@ -505,7 +513,7 @@ impl Engine {
         let fade = (STEAL_FADE * self.sr).max(1.0) as u32;
         let v = &mut self.voices[i];
         v.fade = fade;
-        v.pending = Some(Pending { note, channel, pitch, velocity });
+        v.pending = Some(Pending { note, channel, pitch, velocity, released: false });
     }
 
     /// Mono and Legato play on voice 0. A new key glides there (when Glide is up); Mono starts
@@ -689,6 +697,10 @@ impl Engine {
                 if v.fade == 0 {
                     *v = Voice::default();
                     self.start(vi, p.note, p.channel, p.pitch, p.velocity);
+                    if p.released {
+                        // Its key went up during the fade: it plays, then releases.
+                        Self::let_go(&mut self.voices[vi], self.pedal);
+                    }
                     continue;
                 }
             }
@@ -940,6 +952,51 @@ mod tests {
         let dips = (0..SHOWN).filter(|&k| rippled[k].abs() < 0.2 * flat[k].abs()).count();
         assert!(dips >= 2, "{rippled:?}");
         assert!((p1 / p0 - 1.0).abs() < 0.3, "{p1} vs {p0}");
+    }
+
+    /// Holds keys in one voicing, switches to another (as a preset change does), lets go:
+    /// every note must end.
+    fn switch_while_holding(from: Mode, to: Mode) -> usize {
+        let mut e = Engine::new(48_000.0, None);
+        e.set(Settings { mode: from, release: 0.1, ..Settings::default() });
+        for n in [48, 52, 55] {
+            e.note_on(n, 0, 0.8);
+        }
+        render(&mut e, 0.1);
+        e.set(Settings { mode: to, release: 0.1, ..Settings::default() });
+        render(&mut e, 0.1);
+        for n in [48, 52, 55] {
+            e.note_off(n, 0);
+        }
+        render(&mut e, 1.0);
+        e.active()
+    }
+
+    #[test]
+    fn switching_voicing_while_holding_never_sticks() {
+        for from in [Mode::Poly, Mode::Mono, Mode::Legato] {
+            for to in [Mode::Poly, Mode::Mono, Mode::Legato] {
+                assert_eq!(switch_while_holding(from, to), 0, "{from:?} → {to:?} left a note on");
+            }
+        }
+    }
+
+    #[test]
+    fn a_note_let_go_while_it_steals_still_ends() {
+        let mut e = Engine::new(48_000.0, None);
+        e.set(Settings { release: 0.1, ..Settings::default() });
+        for n in 0..VOICES as u8 {
+            e.note_on(40 + n, 0, 0.8);
+        }
+        render(&mut e, 0.05);
+        // A ninth key steals a voice; it is let go before the 4 ms steal fade ends.
+        e.note_on(70, 0, 0.8);
+        e.note_off(70, 0);
+        for n in 0..VOICES as u8 {
+            e.note_off(40 + n, 0);
+        }
+        render(&mut e, 1.5);
+        assert_eq!(e.active(), 0);
     }
 
     #[test]
