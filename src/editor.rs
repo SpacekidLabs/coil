@@ -1,0 +1,611 @@
+//! COIL's editor (coil#3), look H "Strands" (coil#2): cream paper, black ink, one orange.
+//! Each harmonic is a strand across the full width, waving at its own rate; as the twist moves,
+//! harmonic n slides by log n, so the strands drift apart and line up again. Below, one row of
+//! vertical faders in five groups. Laid out at 1160 × 780 and zoomed to the window.
+
+use crate::engine::{Snapshot, SHOWN};
+use crate::presets::{self, Library, FACTORY};
+use crate::update_check::{BannerStyle, UpdateCheck};
+use crate::view::View;
+use crate::{CoilParams, Voicing};
+use nih_plug::prelude::*;
+use nih_plug_egui::{create_egui_editor, egui::*, EguiState};
+use std::{f32::consts::TAU, sync::Arc, time::Duration};
+
+const PAPER: Color32 = Color32::from_rgb(239, 235, 227);
+const SHEET: Color32 = Color32::from_rgb(247, 244, 238);
+const INK: Color32 = Color32::from_rgb(27, 27, 27);
+const ORANGE: Color32 = Color32::from_rgb(255, 90, 31);
+const TRACK: Color32 = Color32::from_rgb(207, 200, 187);
+const GREY: Color32 = Color32::from_rgb(128, 122, 112);
+const FAINT: Color32 = Color32::from_rgb(190, 183, 171);
+
+pub const WIDTH: f32 = 1160.;
+pub const HEIGHT: f32 = 780.;
+const MIN_WIDTH: f32 = 812.;
+const MAX_WIDTH: f32 = 2320.;
+
+/// The user's presets shown in the menu.
+const USER_ROWS: usize = 24;
+
+struct Ui_ {
+    /// Each strand's height as drawn: rises at once, falls slowly.
+    shown: [f32; SHOWN],
+    menu: bool,
+    rng: u32,
+    library: Library,
+    naming: Option<String>,
+}
+
+impl Default for Ui_ {
+    fn default() -> Self {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(1);
+        Self { shown: [0.0; SHOWN], menu: false, rng: seed | 1, library: Library::user(), naming: None }
+    }
+}
+
+impl Ui_ {
+    fn rand(&mut self) -> f32 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        x as f32 / u32::MAX as f32
+    }
+}
+
+pub fn create(p: Arc<CoilParams>, view: Arc<View>) -> Option<Box<dyn Editor>> {
+    let window = p.editor_state.clone();
+    create_egui_editor(
+        p.editor_state.clone(),
+        (Ui_::default(), UpdateCheck::new("coil", "COIL", env!("CARGO_PKG_VERSION"))),
+        |ctx, _| style(ctx),
+        move |ctx, setter, (state, update)| {
+            ctx.request_repaint_after(Duration::from_millis(16));
+            let zoom = zoom_for(window.size().0);
+            if (ctx.zoom_factor() - zoom).abs() > f32::EPSILON {
+                ctx.set_zoom_factor(zoom);
+            }
+            let snap = view.read();
+            let mts = view.mts();
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(PAPER))
+                .show(ctx, |ui| show(ui, setter, &p, state, &snap, mts));
+            resize_corner(ctx, &window);
+            update.show(ctx, BannerStyle { fill: SHEET, ink: INK, accent: ORANGE, line: INK });
+        },
+    )
+}
+
+fn style(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(
+        "grotesk".into(),
+        Arc::new(FontData::from_static(include_bytes!("../assets/fonts/space-grotesk-latin-700-normal.ttf"))),
+    );
+    // Space Grotesk first; egui's own fonts stay behind it for ‹ › σ τ and the like.
+    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "grotesk".into());
+    ctx.set_fonts(fonts);
+
+    let mut style = (*ctx.style()).clone();
+    style.visuals = Visuals::light();
+    style.visuals.override_text_color = Some(INK);
+    style.visuals.panel_fill = PAPER;
+    style.visuals.window_fill = SHEET;
+    style.visuals.window_stroke = Stroke::new(2., INK);
+    style.visuals.window_corner_radius = CornerRadius::ZERO;
+    style.visuals.menu_corner_radius = CornerRadius::ZERO;
+    style.visuals.selection.bg_fill = ORANGE.gamma_multiply(0.35);
+    ctx.set_style(style);
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+}
+
+fn text(ui: &Ui, pos: Pos2, align: Align2, s: impl ToString, size: f32, color: Color32) {
+    ui.painter().text(pos, align, s, FontId::proportional(size), color);
+}
+
+/// A flat text button: orange block when on.
+fn button(ui: &mut Ui, r: Rect, label: &str, on: bool, id: &str) -> Response {
+    let resp = ui.interact(r, ui.id().with(id), Sense::click());
+    if on {
+        ui.painter().rect_filled(r, 0, ORANGE);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(r, 0, TRACK.gamma_multiply(0.6));
+    }
+    text(ui, r.center(), Align2::CENTER_CENTER, label, 14., if on { Color32::WHITE } else { INK });
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn set<P: Param>(setter: &ParamSetter, p: &P, v: P::Plain) {
+    setter.begin_set_parameter(p);
+    setter.set_parameter(p, v);
+    setter.end_set_parameter(p);
+}
+
+/// A vertical fader: drag up/down (Shift fine), scroll, double-click resets. `bipolar` fills
+/// from the middle. The cap is orange for the twist group.
+#[allow(clippy::too_many_arguments)]
+fn fader<P: Param>(ui: &mut Ui, setter: &ParamSetter, p: &P, x: f32, top: f32, bottom: f32, label: &str, hint: &str, accent: bool, bipolar: bool) {
+    let rect = Rect::from_min_max(pos2(x - 20., top - 10.), pos2(x + 20., bottom + 10.));
+    let response = ui.interact(rect, ui.id().with(p.name()), Sense::click_and_drag());
+    let drag_id = response.id.with("drag");
+    let height = bottom - top;
+    if response.drag_started() {
+        setter.begin_set_parameter(p);
+        let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(rect.center());
+        ui.data_mut(|d| d.insert_temp(drag_id, (p.unmodulated_normalized_value(), origin)));
+    }
+    if response.dragged() || response.drag_stopped() {
+        let fine = ui.input(|i| i.modifiers.shift);
+        if let (Some((value, prev)), Some(pos)) = (ui.data(|d| d.get_temp::<(f32, Pos2)>(drag_id)), response.interact_pointer_pos()) {
+            let dy = prev.y - pos.y;
+            let value = (value + dy / height * if fine { 0.15 } else { 1.0 }).clamp(0., 1.);
+            setter.set_parameter_normalized(p, value);
+            ui.data_mut(|d| d.insert_temp(drag_id, (value, pos)));
+        }
+    }
+    if response.drag_stopped() {
+        setter.end_set_parameter(p);
+        ui.data_mut(|d| d.remove::<(f32, Pos2)>(drag_id));
+    }
+    if response.hovered() {
+        let scroll = ui.input(|i| i.raw_scroll_delta.y);
+        if scroll != 0. {
+            let sens = if ui.input(|i| i.modifiers.shift) { 0.0002 } else { 0.0015 };
+            setter.begin_set_parameter(p);
+            setter.set_parameter_normalized(p, (p.unmodulated_normalized_value() + scroll * sens).clamp(0., 1.));
+            setter.end_set_parameter(p);
+        }
+    }
+    if response.double_clicked() {
+        set(setter, p, p.default_plain_value());
+    }
+
+    let v = p.unmodulated_normalized_value();
+    let painter = ui.painter();
+    let y = bottom - height * v;
+    let track = Stroke::new(6., TRACK);
+    painter.line_segment([pos2(x, top), pos2(x, bottom)], track);
+    let from = if bipolar { bottom - height * 0.5 } else { bottom };
+    if (from - y).abs() > 0.5 {
+        painter.line_segment([pos2(x, from), pos2(x, y)], Stroke::new(6., INK));
+    }
+    if bipolar {
+        painter.line_segment([pos2(x - 7., from), pos2(x + 7., from)], Stroke::new(1., GREY));
+    }
+    let active = response.hovered() || response.dragged();
+    let cap = Rect::from_center_size(pos2(x, y), vec2(if active { 32. } else { 28. }, 12.));
+    painter.rect_filled(cap, 0, if accent { ORANGE } else { INK });
+    text(ui, pos2(x, bottom + 22.), Align2::CENTER_CENTER, label, 11., INK);
+    text(ui, pos2(x, bottom + 38.), Align2::CENTER_CENTER, p.normalized_value_to_string(v, true), 10., if active { ORANGE } else { GREY });
+    response
+        .on_hover_cursor(CursorIcon::ResizeVertical)
+        .on_hover_text(format!("{hint}\nDrag or scroll · Shift for fine control · Double-click resets"));
+}
+
+fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &Snapshot, mts: bool) {
+    let o = ui.max_rect().min;
+    let at = |x: f32, y: f32| o + vec2(x, y);
+    let rect = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(at(x, y), vec2(w, h));
+
+    // ── Header ──────────────────────────────────────────────
+    text(ui, at(36., 52.), Align2::LEFT_CENTER, "COIL", 64., INK);
+
+    let current = p.preset.read().map(|s| s.clone()).unwrap_or_default();
+    let total = FACTORY.len() + st.library.entries.len();
+    let index = FACTORY
+        .iter()
+        .position(|f| f.name == current)
+        .or_else(|| st.library.entries.iter().position(|(u, _)| u.name == current).map(|i| FACTORY.len() + i));
+    let load = |st: &Ui_, i: usize| {
+        if let Some(f) = FACTORY.get(i) {
+            presets::apply(setter, p, f);
+        } else if let Some((u, _)) = st.library.entries.get(i - FACTORY.len()) {
+            presets::apply_named(setter, p, &u.values, &u.name);
+        }
+    };
+    let step = |d: i32| -> usize { (index.map(|i| i as i32 + d).unwrap_or(0)).rem_euclid(total as i32) as usize };
+    if button(ui, rect(230., 36., 28., 32.), "‹", false, "prev").clicked() {
+        load(st, step(-1));
+    }
+    let name_rect = rect(262., 36., 230., 32.);
+    let mut name_resp = None;
+    let mut save_now = false;
+    if let Some(name) = st.naming.as_mut() {
+        ui.painter().rect_filled(name_rect, 0, SHEET);
+        ui.painter().line_segment([name_rect.left_bottom(), name_rect.right_bottom()], Stroke::new(2., ORANGE));
+        let edit = ui.put(
+            name_rect.shrink2(vec2(8., 7.)),
+            TextEdit::singleline(name)
+                .font(FontId::proportional(14.))
+                .hint_text("name, then Enter")
+                .frame(false)
+                .char_limit(40)
+                .text_color(INK),
+        );
+        if !edit.has_focus() && !edit.lost_focus() {
+            edit.request_focus();
+        }
+        if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            save_now = true;
+        } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+            st.naming = None;
+        }
+    } else {
+        let resp = ui.interact(name_rect, ui.id().with("name"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        if resp.hovered() || st.menu {
+            ui.painter().rect_filled(name_rect, 0, TRACK.gamma_multiply(0.5));
+        }
+        let label = match index {
+            Some(i) if i >= FACTORY.len() => format!("★ {current}"),
+            _ => current.to_uppercase(),
+        };
+        text(ui, name_rect.center(), Align2::CENTER_CENTER, label, 15., INK);
+        if resp.clicked() {
+            st.menu = !st.menu;
+        }
+        name_resp = Some(resp);
+    }
+    if button(ui, rect(496., 36., 28., 32.), "›", false, "next").clicked() {
+        load(st, step(1));
+    }
+    let saving = st.naming.is_some();
+    if button(ui, rect(536., 36., 64., 32.), "SAVE", saving, "save")
+        .on_hover_text("Save the faders as your own preset. Type a name, then Enter (Esc cancels).")
+        .clicked()
+    {
+        if saving {
+            save_now = true;
+        } else {
+            let start = if index.is_some_and(|i| i >= FACTORY.len()) { current.clone() } else { String::new() };
+            st.naming = Some(start);
+            st.menu = false;
+        }
+    }
+    if save_now {
+        if let Some(name) = st.naming.take() {
+            if let Some(saved) = st.library.save(&name, &presets::capture(p)) {
+                if let Ok(mut cur) = p.preset.write() {
+                    *cur = saved;
+                }
+            }
+        }
+    }
+    if button(ui, rect(604., 36., 82., 32.), "RANDOM", false, "random")
+        .on_hover_text("A random but playable setting of every fader.")
+        .clicked()
+    {
+        let preset = presets::random(|| st.rand(), "Random");
+        presets::apply(setter, p, &preset);
+    }
+
+    let voicing = p.voicing.value();
+    for (i, (label, v, hint)) in [
+        ("POLY", Voicing::Poly, "Up to 8 notes at once."),
+        ("MONO", Voicing::Mono, "One note; every key starts the envelopes again. Glide slides between keys."),
+        ("LEGATO", Voicing::Legato, "One note; keys played over a held key only slide (Glide), no new attack."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if button(ui, rect(744. + i as f32 * 84., 36., 78., 32.), label, voicing == v, label).on_hover_text(hint).clicked() {
+            set(setter, &p.voicing, v);
+        }
+    }
+    let mts_on = p.mts_esp.value();
+    if button(ui, rect(1004., 36., 90., 32.), "MTS-ESP", mts_on, "mts")
+        .on_hover_text(if !mts_on {
+            "Off: keys play 12-TET."
+        } else if mts {
+            "On: following the MTS-ESP master's tuning."
+        } else {
+            "On, but no MTS-ESP master is running: keys play 12-TET."
+        })
+        .clicked()
+    {
+        set(setter, &p.mts_esp, !mts_on);
+    }
+    button(ui, rect(1098., 36., 32., 32.), "?", false, "help").on_hover_text(
+        "COIL · each harmonic n of a note has the level n^-σ and its phase turned by τ·log n\n\
+         (the Dirichlet series n^-s with s = σ + iτ, used as a waveform).\n\n\
+         TWIST is τ. A held twist barely changes the sound; while it MOVES the harmonics chirp\n\
+         apart by log n and snap back. Its envelope, velocity, the mod wheel and the LFO move it.\n\
+         SPIN is a steady twist speed: harmonic n sits Spin · log n Hz off, so held notes beat.\n\
+         BRIGHT is σ: up keeps the high harmonics loud. It has its own envelope and velocity.\n\n\
+         The strands: harmonic 1 (orange) to 16, each as thick as it is loud, sliding as it twists.",
+    );
+    if mts && mts_on {
+        text(ui, at(1049., 78.), Align2::CENTER_CENTER, "MASTER FOUND", 9., ORANGE);
+    }
+
+    // ── Strands ─────────────────────────────────────────────
+    let area = rect(36., 92., 1094., 450.);
+    draw_strands(ui, area, p, st, snap);
+
+    // ── Faders ──────────────────────────────────────────────
+    let top = 604.;
+    let bottom = 724.;
+    let gap = 22.;
+    let pitch = (1094. - 4. * gap) / 21.;
+    let mut x = 36. + pitch * 0.5;
+    let mut slot = 0usize;
+    let mut next = |group_start: bool| {
+        if group_start && slot > 0 {
+            x += gap;
+        }
+        let here = x;
+        x += pitch;
+        slot += 1;
+        here
+    };
+    let group = |ui: &Ui, x: f32, name: &str| text(ui, at(x - 14., top - 22.), Align2::LEFT_CENTER, name, 13., ORANGE);
+
+    let fx = next(true);
+    group(ui, fx, "TWIST");
+    fader(ui, setter, &p.twist, o.x + fx, o.y + top, o.y + bottom, "TWIST", "τ at rest. Heard when it moves: try the LFO or the wheel.", true, false);
+    let fx = next(false);
+    fader(ui, setter, &p.twist_env, o.x + fx, o.y + top, o.y + bottom, "ENV", "Twist added at each note's start, unwinding over Decay: a chirp.", true, true);
+    let fx = next(false);
+    fader(ui, setter, &p.twist_decay, o.x + fx, o.y + top, o.y + bottom, "DECAY", "How long the twist envelope takes to unwind.", true, false);
+    let fx = next(false);
+    fader(ui, setter, &p.twist_vel, o.x + fx, o.y + top, o.y + bottom, "VEL", "Twist added by playing harder, held for the whole note.", true, false);
+    let fx = next(false);
+    fader(ui, setter, &p.twist_wheel, o.x + fx, o.y + top, o.y + bottom, "WHEEL", "Twist added by the mod wheel: move the wheel to hear it chirp.", true, false);
+    let fx = next(false);
+    fader(ui, setter, &p.spin, o.x + fx, o.y + top, o.y + bottom, "SPIN", "Steady twist speed: harmonic n sits Spin · log n Hz off. Held notes beat and ring.", true, true);
+
+    let fx = next(true);
+    group(ui, fx, "LFO");
+    fader(ui, setter, &p.lfo_rate, o.x + fx, o.y + top, o.y + bottom, "RATE", "How fast the LFO winds and unwinds the twist.", false, false);
+    let fx = next(false);
+    fader(ui, setter, &p.lfo_depth, o.x + fx, o.y + top, o.y + bottom, "DEPTH", "How far the LFO turns the twist each way.", false, false);
+
+    let fx = next(true);
+    group(ui, fx, "BRIGHT");
+    fader(ui, setter, &p.bright, o.x + fx, o.y + top, o.y + bottom, "BRIGHT", "σ: up keeps the high harmonics loud, down is dark.", false, false);
+    let fx = next(false);
+    fader(ui, setter, &p.bright_env, o.x + fx, o.y + top, o.y + bottom, "ENV", "Brighter (up) or darker (down) at each note's start, fading over Decay.", false, true);
+    let fx = next(false);
+    fader(ui, setter, &p.bright_decay, o.x + fx, o.y + top, o.y + bottom, "DECAY", "How long the bright envelope takes to fade.", false, false);
+    let fx = next(false);
+    fader(ui, setter, &p.bright_vel, o.x + fx, o.y + top, o.y + bottom, "VEL", "Brighter when played harder.", false, false);
+
+    let fx = next(true);
+    group(ui, fx, "AMP");
+    fader(ui, setter, &p.attack, o.x + fx, o.y + top, o.y + bottom, "A", "Attack.", false, false);
+    let fx = next(false);
+    fader(ui, setter, &p.decay, o.x + fx, o.y + top, o.y + bottom, "D", "Decay to the sustain level.", false, false);
+    let fx = next(false);
+    fader(ui, setter, &p.sustain, o.x + fx, o.y + top, o.y + bottom, "S", "Sustain level while the key is held.", false, false);
+    let fx = next(false);
+    fader(ui, setter, &p.release, o.x + fx, o.y + top, o.y + bottom, "R", "Release after the key lets go.", false, false);
+    let fx = next(false);
+    fader(ui, setter, &p.glide, o.x + fx, o.y + top, o.y + bottom, "GLIDE", "Mono and Legato: how long a slide between keys takes.", false, false);
+
+    let fx = next(true);
+    group(ui, fx, "OUT");
+    fader(ui, setter, &p.spread, o.x + fx, o.y + top, o.y + bottom, "SPREAD", "Harmonics spread left and right.", false, false);
+    let fx = next(false);
+    fader(ui, setter, &p.cutoff, o.x + fx, o.y + top, o.y + bottom, "FILTER", "Low-pass filter after the coil.", false, false);
+    let fx = next(false);
+    fader(ui, setter, &p.reso, o.x + fx, o.y + top, o.y + bottom, "RESO", "The filter's resonance.", false, false);
+    let fx = next(false);
+    fader(ui, setter, &p.output, o.x + fx, o.y + top, o.y + bottom, "OUT", "Level. A soft limit keeps it under 0 dB.", false, false);
+
+    // Preset list, over everything: the factory set, and the user's beside it.
+    if st.menu {
+        preset_menu(ui, setter, p, st, name_rect, index, name_resp.as_ref(), &load);
+    }
+}
+
+/// The strands: harmonic n as a wave across the width with n times as many waves as the first,
+/// turned by its twist offset, as thick and tall as it is loud. Live while notes play; at rest,
+/// a pale preview of the faders' twist and brightness.
+fn draw_strands(ui: &Ui, area: Rect, p: &CoilParams, st: &mut Ui_, snap: &Snapshot) {
+    let painter = ui.painter_at(area.expand(4.));
+    let playing = snap.voices > 0 && snap.level > 0.0005;
+    // At rest: the faders' own twist and brightness.
+    let sigma = if playing { snap.sigma } else { crate::sigma(p.bright.value()) };
+    let tau = if playing { snap.tau } else { p.twist.value() };
+    let mut gain = [0.0f32; SHOWN];
+    let mut offset = [0.0f32; SHOWN];
+    for k in 0..SHOWN {
+        let n = (k + 1) as f32;
+        if playing {
+            gain[k] = snap.gain[k];
+            offset[k] = snap.offset[k];
+        } else {
+            gain[k] = n.powf(-sigma);
+            offset[k] = (-tau * n.ln() / TAU).rem_euclid(1.0);
+        }
+    }
+    let level = if playing { (snap.level * 1.6).min(1.0) } else { 0.0 };
+    for k in 0..SHOWN {
+        let want = gain[k].sqrt() * (0.25 + 0.75 * level);
+        st.shown[k] = if want > st.shown[k] { want } else { st.shown[k] * 0.92 + want * 0.08 };
+    }
+    let lane = area.height() / SHOWN as f32;
+    let left = area.min.x + 22.;
+    let width = area.max.x - left;
+    let points = 420;
+    for k in 0..SHOWN {
+        let n = (k + 1) as f32;
+        let y0 = area.min.y + (k as f32 + 0.5) * lane;
+        let h = st.shown[k];
+        let amp = (lane * 0.46) * h.max(0.04);
+        let stroke_w = 0.8 + 4.2 * h;
+        let color = match (k, playing) {
+            (0, _) => ORANGE,
+            (_, true) => INK,
+            (_, false) => INK.gamma_multiply(0.55),
+        };
+        let waves = 2.0 * n;
+        let line: Vec<Pos2> = (0..=points)
+            .map(|i| {
+                let u = i as f32 / points as f32;
+                pos2(left + u * width, y0 - amp * (TAU * (waves * u + offset[k])).sin())
+            })
+            .collect();
+        painter.add(Shape::line(line, Stroke::new(stroke_w, color)));
+        text(ui, pos2(area.min.x + 6., y0), Align2::RIGHT_CENTER, k + 1, 10., if k == 0 { ORANGE } else { GREY });
+    }
+    let status = if playing {
+        format!("TWIST {:.0} · σ {:.2} · {} {}", snap.tau, snap.sigma, snap.voices, if snap.voices == 1 { "VOICE" } else { "VOICES" })
+    } else {
+        format!("TWIST {:.0} · σ {:.2} · PLAY A NOTE", tau, sigma)
+    };
+    text(ui, pos2(area.max.x, area.max.y + 14.), Align2::RIGHT_CENTER, status, 10., GREY);
+    text(ui, pos2(area.min.x - 6., area.max.y + 14.), Align2::LEFT_CENTER,
+        concat!("SPACEKIDLABS · ", env!("CARGO_PKG_VERSION")), 10., FAINT);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn preset_menu(
+    ui: &mut Ui,
+    _setter: &ParamSetter,
+    _p: &CoilParams,
+    st: &mut Ui_,
+    name_rect: Rect,
+    index: Option<usize>,
+    name_resp: Option<&Response>,
+    load: &dyn Fn(&Ui_, usize),
+) {
+    let rows = |n: usize| 24. * n as f32 + 8.;
+    let users = st.library.entries.len().min(USER_ROWS);
+    let list = Rect::from_min_size(name_rect.left_bottom() + vec2(0., 6.), vec2(230., rows(FACTORY.len())));
+    let mine = Rect::from_min_size(list.right_top() + vec2(6., 0.), vec2(230., rows(users.max(1)) + 22.));
+    let painter = ui.painter().clone().with_layer_id(LayerId::new(Order::Foreground, Id::new("presets")));
+    for r in [list, mine] {
+        painter.rect_filled(r.translate(vec2(4., 4.)), 0, INK);
+        painter.rect_filled(r, 0, SHEET);
+        painter.rect_stroke(r, 0, Stroke::new(2., INK), StrokeKind::Inside);
+    }
+    let mut chosen = None;
+    let mut delete = None;
+    for (i, f) in FACTORY.iter().enumerate() {
+        let r = Rect::from_min_size(list.min + vec2(4., 4. + 24. * i as f32), vec2(222., 24.));
+        let resp = ui.interact(r, Id::new("preset-row").with(i), Sense::click());
+        if Some(i) == index {
+            painter.rect_filled(r, 0, ORANGE);
+        } else if resp.hovered() {
+            painter.rect_filled(r, 0, TRACK.gamma_multiply(0.6));
+        }
+        painter.text(r.left_center() + vec2(10., 0.), Align2::LEFT_CENTER, f.name.to_uppercase(), FontId::proportional(13.),
+            if Some(i) == index { Color32::WHITE } else { INK });
+        if resp.clicked() {
+            chosen = Some(i);
+        }
+    }
+    painter.text(mine.min + vec2(12., 13.), Align2::LEFT_CENTER, "YOURS", FontId::proportional(11.), ORANGE);
+    if users == 0 {
+        painter.text(mine.min + vec2(12., 38.), Align2::LEFT_CENTER, "none yet: SAVE", FontId::proportional(13.), GREY);
+    }
+    for (j, (u, _)) in st.library.entries.iter().take(users).enumerate() {
+        let i = FACTORY.len() + j;
+        let r = Rect::from_min_size(mine.min + vec2(4., 26. + 24. * j as f32), vec2(222., 24.));
+        let x = Rect::from_min_size(r.right_top() - vec2(24., 0.), vec2(24., 24.));
+        let x_resp = ui.interact(x, Id::new("preset-del").with(j), Sense::click()).on_hover_text("delete this preset");
+        let resp = ui.interact(r, Id::new("preset-row").with(i), Sense::click());
+        if Some(i) == index {
+            painter.rect_filled(r, 0, ORANGE);
+        } else if resp.hovered() {
+            painter.rect_filled(r, 0, TRACK.gamma_multiply(0.6));
+        }
+        painter.text(r.left_center() + vec2(10., 0.), Align2::LEFT_CENTER, &u.name, FontId::proportional(13.),
+            if Some(i) == index { Color32::WHITE } else { INK });
+        if resp.hovered() || x_resp.hovered() {
+            painter.text(x.center(), Align2::CENTER_CENTER, "×", FontId::proportional(15.), if x_resp.hovered() { ORANGE } else { GREY });
+        }
+        if x_resp.clicked() {
+            delete = Some(u.name.clone());
+        } else if resp.clicked() {
+            chosen = Some(i);
+        }
+    }
+    if let Some(name) = delete {
+        st.library.delete(&name);
+    } else if let Some(i) = chosen {
+        load(st, i);
+        st.menu = false;
+    } else if ui.input(|i| i.pointer.any_click())
+        && !name_resp.is_some_and(|r| r.clicked())
+        && !ui.input(|i| i.pointer.interact_pos().is_some_and(|p| list.contains(p) || mine.contains(p)))
+    {
+        st.menu = false;
+    }
+}
+
+/// How much the editor is zoomed in a window this wide.
+pub fn zoom_for(window_width: u32) -> f32 {
+    (window_width as f32).clamp(MIN_WIDTH, MAX_WIDTH) / WIDTH
+}
+
+/// The window size for a wanted width, in the editor's shape and within the limits.
+pub fn window_size_for(width: f32) -> (u32, u32) {
+    let width = width.clamp(MIN_WIDTH, MAX_WIDTH);
+    (width.round() as u32, (width * HEIGHT / WIDTH).round() as u32)
+}
+
+/// A grip in the bottom-right corner: drag shows the new size, letting go asks the host for it,
+/// and the zoom follows.
+fn resize_corner(ctx: &Context, state: &EguiState) {
+    let size = 18.;
+    let screen = ctx.screen_rect();
+    let corner = Rect::from_min_size(screen.max - vec2(size, size), vec2(size, size));
+    let zoom = ctx.pixels_per_point() / ctx.native_pixels_per_point().unwrap_or(1.);
+    Area::new(Id::new("resize_corner")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        let response = ui.interact(corner, Id::new("resize_grip"), Sense::drag());
+        let grab = Id::new("resize_grab");
+        let mut wanted = None;
+        if let Some(pointer) = response.interact_pointer_pos() {
+            let pixels = pointer.x * zoom;
+            if response.drag_started() {
+                let offset = state.size().0 as f32 - pixels;
+                ctx.data_mut(|d| d.insert_temp(grab, offset));
+            }
+            let offset = ctx.data(|d| d.get_temp::<f32>(grab)).unwrap_or_default();
+            wanted = Some(window_size_for(pixels + offset));
+        }
+        let painter = ui.painter();
+        if let Some((w, h)) = wanted.filter(|_| response.dragged()) {
+            let outline = Rect::from_min_size(screen.min, vec2(w as f32, h as f32) / zoom);
+            painter.rect_stroke(outline.shrink(1.), 0, Stroke::new(2., ORANGE), StrokeKind::Inside);
+            let label = format!("{w} × {h}  ·  {:.0}%", zoom_for(w) * 100.);
+            let at = outline.max.min(screen.max) - vec2(28., 28.);
+            let galley = painter.layout_no_wrap(label, FontId::proportional(13.), INK);
+            let back = Rect::from_min_size(at - galley.size(), galley.size()).expand(6.);
+            painter.rect_filled(back, 0, SHEET);
+            painter.rect_stroke(back, 0, Stroke::new(2., INK), StrokeKind::Inside);
+            painter.galley(back.min + vec2(6., 6.), galley, INK);
+        }
+        if response.drag_stopped() {
+            if let Some(wanted) = wanted.filter(|&w| w != state.size()) {
+                state.set_requested_size(wanted);
+            }
+        }
+        if response.hovered() || response.dragged() {
+            ctx.set_cursor_icon(CursorIcon::ResizeNwSe);
+        }
+        let color = if response.hovered() || response.dragged() { ORANGE } else { GREY };
+        for i in 1..=3 {
+            let d = i as f32 * 4.;
+            painter.line_segment([corner.max - vec2(d + 3., 3.), corner.max - vec2(3., d + 3.)], Stroke::new(1.5, color));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_corner_keeps_the_shape_and_limits() {
+        assert_eq!(window_size_for(1160.), (1160, 780));
+        assert_eq!(window_size_for(10.), (812, 546));
+        assert_eq!(window_size_for(9000.), (2320, 1560));
+    }
+}

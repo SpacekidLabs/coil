@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>COIL mockups 3</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1160px;height:780px;overflow:hidden}
+svg{display:block}
+.v{display:none;width:1160px;height:780px;position:relative}
+</style></head>
+<body>
+
+<!-- G: ROUND — the window is one round instrument; controls sit on the rim -->
+<div class="v" id="G" style="background:#0d0f14;font-family:'Avenir Next',Helvetica,sans-serif;color:#e9ecf2">
+  <svg id="gs" width="1160" height="780"></svg>
+</div>
+
+<!-- H: STRANDS — each harmonic is a strand across the full width; faders in one row -->
+<div class="v" id="H" style="background:#efebe3;font-family:'Futura','Avenir Next',sans-serif;color:#1b1b1b">
+  <svg id="hs" width="1160" height="780"></svg>
+</div>
+
+<!-- I: SPRING — a copper spring across the window; sliders on the side -->
+<div class="v" id="I" style="background:#1f2a27;font-family:'Gill Sans','Avenir Next',sans-serif;color:#d9c9b0">
+  <svg id="is" width="1160" height="780"></svg>
+</div>
+
+<script>
+const V=(location.hash||'#G').slice(1); document.getElementById(V).style.display='block';
+const NS='http://www.w3.org/2000/svg';
+function el(p,t,a,txt){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(txt!==undefined)e.textContent=txt;p.appendChild(e);return e;}
+const tau=3.6, sigma=0.9;
+
+if(V==='G'){
+  const s=document.getElementById('gs'), cx=580, cy=392, R=300;
+  // outer rim
+  el(s,'circle',{cx,cy,r:R+40,fill:'#141821',stroke:'#2a303d','stroke-width':1});
+  el(s,'circle',{cx,cy,r:R-50,fill:'#0d0f14',stroke:'#2a303d'});
+  // harmonics as radial spokes: spoke n leaves the centre at angle -tau*log n, length n^-sigma
+  const N=32;
+  for(let n=N;n>=1;n--){const a=-Math.PI/2-tau*Math.log(n), L=(R-70)*Math.pow(n,-0.45), w=1+7*Math.pow(n,-sigma);
+    const col=`hsl(${200+n*4},80%,${70-n}%)`;
+    el(s,'line',{x1:cx,y1:cy,x2:cx+L*Math.cos(a),y2:cy+L*Math.sin(a),stroke:col,'stroke-width':w,'stroke-linecap':'round',opacity:.9});}
+  el(s,'circle',{cx,cy,r:7,fill:'#e9ecf2'});
+  // controls on the rim: arcs you drag along the ring
+  const ctl=[['TWIST','38',.38],['TW ENV','+60',.8],['SPIN','1.2 Hz',.3],['LFO RATE','0.3 Hz',.3],['LFO DEPTH','45',.45],['BRIGHT','0.95',.55],['BR ENV','+0.6',.7],['VEL','40%',.4],['ATTACK','1.2 s',.5],['DECAY','1.0 s',.4],['SUSTAIN','80%',.8],['RELEASE','2.0 s',.55],['GLIDE','0 ms',0],['SPREAD','70%',.7],['FILTER','9 kHz',.8],['OUTPUT','-3 dB',.6]];
+  const n=ctl.length, span=2*Math.PI/n, rr=R+10;
+  ctl.forEach(([l,v,f],i)=>{const a0=-Math.PI/2+i*span+0.05, a1=a0+span-0.1, af=a0+(a1-a0)*f;
+    const arc=(r,b,e)=>`M${cx+r*Math.cos(b)} ${cy+r*Math.sin(b)} A${r} ${r} 0 0 1 ${cx+r*Math.cos(e)} ${cy+r*Math.sin(e)}`;
+    el(s,'path',{d:arc(rr,a0,a1),stroke:'#2a303d','stroke-width':14,fill:'none','stroke-linecap':'round'});
+    el(s,'path',{d:arc(rr,a0,af),stroke:i<3?'#7fd6ff':i<5?'#b48cff':i<8?'#ffd479':'#e9ecf2','stroke-width':14,fill:'none','stroke-linecap':'round'});
+    const am=(a0+a1)/2, tx=cx+(R+62)*Math.cos(am), ty=cy+(R+62)*Math.sin(am);
+    el(s,'text',{x:tx,y:ty-4,'text-anchor':'middle','font-size':10,'letter-spacing':'.12em',fill:'#8a93a6'},l);
+    el(s,'text',{x:tx,y:ty+11,'text-anchor':'middle','font-size':13,'font-weight':600,fill:'#e9ecf2'},v);});
+  el(s,'text',{x:34,y:58,'font-size':30,'font-weight':700,'letter-spacing':'.4em',fill:'#e9ecf2'},'COIL');
+  el(s,'text',{x:34,y:84,'font-size':13,fill:'#8a93a6'},'‹  Slow Twist  ›');
+  ['Poly','Mono','Legato','MTS-ESP'].forEach((t,i)=>{el(s,'text',{x:1126,y:50+i*24,'text-anchor':'end','font-size':13,'font-weight':i==0?700:400,fill:i==0?'#7fd6ff':'#8a93a6'},t);});
+}
+
+if(V==='H'){
+  const s=document.getElementById('hs');
+  el(s,'text',{x:40,y:70,'font-size':64,'font-weight':700,fill:'#1b1b1b'},'COIL');
+  el(s,'text',{x:250,y:68,'font-size':15,fill:'#1b1b1b'},'‹  SLOW TWIST  ›');
+  ['POLY','MONO','LEGATO','MTS-ESP'].forEach((t,i)=>{const x=760+i*96; if(i==0)el(s,'rect',{x:x-8,y:48,width:72,height:28,fill:'#ff5a1f'}); el(s,'text',{x,y:68,'font-size':14,fill:i==0?'#fff':'#1b1b1b'},t);});
+  // strands: harmonic n is a horizontal strand; its wave sin(n x - tau log n), slanted by the twist; thickness = level
+  const N=16, top=110, bot=530, W=1080, x0=40;
+  for(let n=1;n<=N;n++){const y=top+(n-0.5)*(bot-top)/N, amp=12*Math.pow(n,-0.3), w=0.8+4.5*Math.pow(n,-sigma);
+    let d=''; for(let k=0;k<=600;k++){const x=x0+W*k/600, ph=2*Math.PI*(n*0.9)*k/600*2 - tau*Math.log(n)*(1+2*k/600); d+=(k?'L':'M')+x.toFixed(1)+' '+(y+amp*Math.sin(ph)).toFixed(1);}
+    el(s,'path',{d,fill:'none',stroke:n==1?'#ff5a1f':'#1b1b1b','stroke-width':w});
+    el(s,'text',{x:x0-8,y:y+4,'text-anchor':'end','font-size':10,fill:'#888'},n);}
+  // faders in one row
+  const ctl=[['TWIST',.38],['ENV',.8],['SPIN',.3],['RATE',.3],['DEPTH',.45],['BRIGHT',.55],['ENV',.7],['VEL',.4],['A',.5],['D',.4],['S',.8],['R',.55],['GLIDE',0],['SPREAD',.7],['FILTER',.8],['OUT',.6]];
+  const groups=[[0,3,'TWIST'],[3,5,'LFO'],[5,8,'BRIGHT'],[8,13,'AMP'],[13,16,'OUT']];
+  ctl.forEach(([l,f],i)=>{const gi=groups.findIndex(g=>i>=g[0]&&i<g[1]); const x=60+i*64+gi*14, yt=600, yb=730;
+    el(s,'line',{x1:x,y1:yt,x2:x,y2:yb,stroke:'#cfc8bb','stroke-width':6,'stroke-linecap':'round'});
+    el(s,'line',{x1:x,y1:yb,x2:x,y2:yb-(yb-yt)*f,stroke:'#1b1b1b','stroke-width':6,'stroke-linecap':'round'});
+    el(s,'rect',{x:x-14,y:yb-(yb-yt)*f-6,width:28,height:12,fill:i<3?'#ff5a1f':'#1b1b1b'});
+    el(s,'text',{x,y:756,'text-anchor':'middle','font-size':10,fill:'#1b1b1b'},l);});
+  groups.forEach(([a,b,t])=>{const x=60+a*64+groups.findIndex(g=>g[0]==a)*14-10; el(s,'text',{x,y:585,'font-size':12,'font-weight':700,fill:'#ff5a1f'},t);});
+}
+
+if(V==='I'){
+  const s=document.getElementById('is');
+  const defs=el(s,'defs',{}); const g=el(defs,'linearGradient',{id:'cu',x1:0,y1:0,x2:0,y2:1});
+  [['0','#6b3a1c'],['.35','#f0a66a'],['.5','#ffd9b0'],['.7','#c7703a'],['1','#4a2510']].forEach(([o,c])=>el(g,'stop',{offset:o,'stop-color':c}));
+  el(s,'text',{x:40,y:62,'font-size':34,'letter-spacing':'.3em',fill:'#e8b07a'},'COIL');
+  el(s,'text',{x:40,y:92,'font-size':15,fill:'#9fae9f'},'‹  Slow Twist  ›      Poly · Mono · Legato      MTS-ESP');
+  // spring: one turn per harmonic; turn spacing narrows with twist (log n), turn height = level
+  const N=20, cy=330, x0=60, x1=820;
+  const xs=[]; let tot=0; for(let n=1;n<=N;n++){tot+=1+0.9*Math.log(n);} let acc=0;
+  for(let n=1;n<=N;n++){acc+=1+0.9*Math.log(n); xs.push(x0+(x1-x0)*acc/tot);}
+  let prev=x0;
+  // back half (darker) then front half
+  for(const front of [false,true]){prev=x0;
+    for(let n=1;n<=N;n++){const xe=xs[n-1], h=40+170*Math.pow(n,-0.5), w=3+12*Math.pow(n,-0.6);
+      const xm=(prev+xe)/2;
+      const d=front?`M${prev} ${cy} C ${prev} ${cy+h*1.3}, ${xm} ${cy+h*1.3}, ${xm} ${cy}`:`M${xm} ${cy} C ${xm} ${cy-h*1.3}, ${xe} ${cy-h*1.3}, ${xe} ${cy}`;
+      el(s,'path',{d,fill:'none',stroke:front?'url(#cu)':'#5a321a','stroke-width':w,'stroke-linecap':'round'});
+      prev=xe;}}
+  el(s,'text',{x:60,y:600,'font-size':13,fill:'#9fae9f'},'one turn per harmonic  ·  twist winds the spring, it springs back');
+  // sliders on the right
+  const ctl=[['TWIST','38',.38],['Twist env','+60',.8],['Spin','1.2 Hz',.3],['LFO rate','0.3 Hz',.3],['LFO depth','45',.45],['BRIGHT','0.95',.55],['Bright env','+0.6',.7],['Velocity','40%',.4],['Attack','1.2 s',.5],['Decay','1.0 s',.4],['Sustain','80%',.8],['Release','2.0 s',.55],['Glide','0 ms',0],['Spread','70%',.7],['Filter','9 kHz',.8],['Output','-3 dB',.6]];
+  ctl.forEach(([l,v,f],i)=>{const y=60+i*44+(i>=5?14:0)+(i>=8?14:0)+(i>=13?14:0), x=880, w=230;
+    el(s,'text',{x,y,'font-size':12,fill:'#9fae9f'},l); el(s,'text',{x:x+w,y,'text-anchor':'end','font-size':12,fill:'#e8b07a'},v);
+    el(s,'rect',{x,y:y+8,width:w,height:6,rx:3,fill:'#33423e'}); el(s,'rect',{x,y:y+8,width:w*f,height:6,rx:3,fill:'#e8b07a'});});
+}
+</script>
+</body></html>

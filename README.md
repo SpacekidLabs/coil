@@ -1,0 +1,48 @@
+# COIL
+
+**A synth whose harmonics wind up and unwind.**
+
+VST3 · CLAP · AU (macOS) · VST3 + CLAP (Windows) · by SpaceKidLabs
+
+![COIL's editor](docs/editor.png)
+
+## What it does
+
+Every note is a sum of harmonics. Harmonic *n* has the level *n*^−σ and its phase turned by
+τ · log *n*: the Dirichlet series term *n*^−*s* with *s* = σ + iτ, played as a waveform.
+
+- **Twist** (τ). A held twist barely changes the sound. While it *moves*, harmonic *n* is pushed
+  off its place by log *n*, so the harmonics chirp apart and snap back. The twist envelope
+  (Env, Decay), velocity, the mod wheel and the LFO all move it.
+- **Spin**: a steady twist speed. Harmonic *n* sits Spin · log *n* Hz off its place for as long as
+  the note holds, so held notes beat and ring inharmonic.
+- **Bright** (σ): up keeps the high harmonics loud, down is dark. Own envelope and velocity.
+- Amp ADSR, Poly / Mono / Legato with Glide, stereo Spread, a low-pass filter, MTS-ESP tuning,
+  pitch bend (±2), mod wheel, sustain pedal.
+
+The window shows harmonics 1–16 as strands across the width, each as thick as it is loud,
+sliding as it twists.
+
+16 factory presets, including the five DIRICHLET ear-test sounds. **SAVE** stores the faders as
+your own preset in `~/Library/Audio/Presets/SpaceKidLabs/COIL`
+(`%APPDATA%\Audio\Presets\SpaceKidLabs\COIL` on Windows).
+
+## Build
+
+```
+cargo xtask bundle coil --release
+/usr/bin/python3 scripts/bundle-au.py   # the AU (COIL.component) from the same library
+```
+
+Tests: `cargo test --release`. Every factory preset renders a test phrase:
+`COIL_RENDER_DIR=renders cargo test --release --test render -- --nocapture`.
+
+Dev screenshot app: `cargo build --release --features demo --bin coil-demo`, run it with `-b dummy`.
+
+Universal installer (not published by this script):
+
+```
+scripts/make-pkg.sh   # → target/pkg/COIL-<version>-universal.pkg
+```
+
+GPL-3.0-or-later. Third-party parts: see THIRD_PARTY.md.

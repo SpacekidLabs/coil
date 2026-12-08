@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>COIL mockups</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1160px;height:780px;overflow:hidden}
+.win{width:1160px;height:780px;display:flex;flex-direction:column;gap:14px;padding:18px}
+.head{display:flex;align-items:center;gap:14px}
+.preset{display:flex;align-items:center;flex:0 0 380px;height:40px}
+.preset span{flex:1;text-align:center}
+.preset b{width:38px;text-align:center}
+.sp{flex:1}
+.seg{display:flex}
+.btn{padding:8px 12px}
+.mid{flex:1;display:flex;gap:14px;min-height:0}
+.coil{flex:1;position:relative}
+.side{width:300px;display:flex;flex-direction:column;gap:14px}
+.groups{display:flex;gap:14px;height:150px}
+.group{display:flex;flex-direction:column;gap:10px;padding:12px 14px}
+.gt{font-size:12px;letter-spacing:.16em}
+.ctrls{display:flex;flex-wrap:wrap;gap:10px 8px}
+.c{width:78px;display:flex;flex-direction:column;align-items:center;gap:4px}
+.c .l{font-size:11px;letter-spacing:.06em}
+.c .v{font-size:12px}
+.readout{position:absolute;left:16px;bottom:12px;font-size:13px}
+svg{display:block}
+#cs{position:absolute;inset:0}
+
+/* ===== A: ENGRAVED — banknote intaglio, ivory paper, bottle-green ink, fine rules ===== */
+.A{background:#f2efe4;color:#16392c;font-family:"Iowan Old Style","Baskerville",Georgia,serif}
+.A .name{font-size:40px;letter-spacing:.32em;font-weight:600}
+.A .preset{border:1px solid #16392c;outline:1px solid #16392c;outline-offset:3px;font-style:italic;font-size:17px}
+.A .preset b{font-style:normal;border-right:1px solid #16392c}
+.A .preset b:last-child{border-right:0;border-left:1px solid #16392c}
+.A .btn{border:1px solid #16392c;font-size:13px;letter-spacing:.12em;font-variant:small-caps}
+.A .seg .btn+.btn{border-left:0}
+.A .on{background:#16392c;color:#f2efe4}
+.A .coil{border:1px solid #16392c;outline:1px solid #16392c;outline-offset:4px;margin:5px;background:repeating-linear-gradient(0deg,transparent 0 5px,rgba(22,57,44,.05) 5px 6px)}
+.A .group,.A .side>.group{border:1px solid #16392c}
+.A .gt{font-variant:small-caps;font-size:15px;letter-spacing:.2em}
+.A .c .l{font-variant:small-caps;font-size:13px}
+.A .c .v{font-style:italic;font-size:14px}
+.A .readout{font-style:italic;font-size:15px}
+
+/* ===== B: ENAMEL — glossy black enamel, copper wire, warm amber light ===== */
+.B{background:#121010;color:#e6c7a4;font-family:"Avenir Next Condensed","Avenir Next",Helvetica,sans-serif}
+.B .name{font-size:38px;font-weight:700;letter-spacing:.42em;color:#d98a4e}
+.B .preset{background:#1d1918;border-radius:20px;font-size:15px;font-weight:600;box-shadow:inset 0 0 0 1px #4a3426}
+.B .btn{background:#1d1918;border-radius:16px;font-size:13px;font-weight:600;margin-left:6px;box-shadow:inset 0 0 0 1px #4a3426}
+.B .on{background:#d98a4e;color:#121010}
+.B .coil{background:radial-gradient(ellipse at 50% 45%,#211a17 0,#121010 70%);border-radius:18px;box-shadow:inset 0 0 0 1px #3a2a21}
+.B .group,.B .side>.group{background:#1a1615;border-radius:14px}
+.B .gt{color:#d98a4e;font-weight:700}
+.B .c .l{color:#a88c70;font-weight:600}
+.B .c .v{font-weight:600}
+.B .readout{color:#a88c70}
+
+/* ===== C: SWISS SPIRAL — white, one hairline black, a single violet, huge numbers ===== */
+.C{background:#fbfbf9;color:#111;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+.C .name{font-size:52px;font-weight:300;letter-spacing:-.02em}
+.C .name i{font-style:normal;color:#5b3df5}
+.C .preset{border-bottom:2px solid #111;font-size:16px;font-weight:500}
+.C .btn{font-size:13px;font-weight:500;border-bottom:2px solid transparent}
+.C .on{border-bottom-color:#5b3df5;color:#5b3df5}
+.C .coil{border-top:2px solid #111}
+.C .group,.C .side>.group{border-top:2px solid #111;padding-left:0;padding-right:0}
+.C .gt{font-weight:700}
+.C .c .l{font-weight:500;color:#666}
+.C .c .v{font-size:20px;font-weight:300}
+.C .readout{font-size:14px;color:#666}
+</style></head>
+<body>
+<div class="win" id="w">
+  <div class="head">
+    <div class="name" id="nm">COIL</div>
+    <div class="sp"></div>
+    <div class="preset"><b>‹</b><span>Slow Twist</span><b>›</b></div>
+    <div class="seg"><div class="btn on">Poly</div><div class="btn">Mono</div><div class="btn">Legato</div></div>
+    <div class="btn" id="mts">MTS-ESP</div>
+  </div>
+  <div class="mid">
+    <div class="coil"><svg id="cs" width="100%" height="100%"></svg><div class="readout" id="ro"></div></div>
+    <div class="side">
+      <div class="group" style="flex:1"><div class="gt">TWIST</div><div class="ctrls" id="g1"></div></div>
+      <div class="group" style="flex:1"><div class="gt">BRIGHT</div><div class="ctrls" id="g2"></div></div>
+    </div>
+  </div>
+  <div class="groups">
+    <div class="group" style="flex:1.05"><div class="gt">LFO</div><div class="ctrls" id="g3"></div></div>
+    <div class="group" style="flex:2.6"><div class="gt">AMP</div><div class="ctrls" id="g4"></div></div>
+    <div class="group" style="flex:2.4"><div class="gt">OUT</div><div class="ctrls" id="g5"></div></div>
+  </div>
+</div>
+<script>
+const V = (location.hash || '#A').slice(1);
+document.getElementById('w').classList.add(V);
+if (V === 'C') document.getElementById('nm').innerHTML = 'co<i>i</i>l';
+const ink = {A:'#16392c', B:'#d98a4e', C:'#111'}[V];
+const ink2 = {A:'#16392c', B:'#5a3b26', C:'#ddd'}[V];
+const acc = {A:'#16392c', B:'#ffcf8a', C:'#5b3df5'}[V];
+const NS = 'http://www.w3.org/2000/svg';
+function el(p, tag, a){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);p.appendChild(e);return e;}
+
+// A knob per look.
+function knob(id, label, value, frac){
+  const g = document.getElementById(id);
+  const c = document.createElement('div'); c.className='c';
+  const s = document.createElementNS(NS,'svg'); s.setAttribute('width',54); s.setAttribute('height',54);
+  const a0 = Math.PI*0.75, a1 = a0 + Math.PI*1.5*frac, R=22, cx=27, cy=27;
+  const arc=(r,b,e)=>{const x0=cx+r*Math.cos(b),y0=cy+r*Math.sin(b),x1=cx+r*Math.cos(e),y1=cy+r*Math.sin(e);return `M${x0} ${y0} A${r} ${r} 0 ${e-b>Math.PI?1:0} 1 ${x1} ${y1}`};
+  if (V==='A'){
+    // engraved rosette: concentric rings, filled arc of hatch
+    for(let r=8;r<=22;r+=2) el(s,'circle',{cx,cy,r,fill:'none',stroke:ink,'stroke-width':.5,opacity:.45});
+    el(s,'path',{d:arc(R,a0,a1),fill:'none',stroke:ink,'stroke-width':3});
+    el(s,'line',{x1:cx,y1:cy,x2:cx+18*Math.cos(a1),y2:cy+18*Math.sin(a1),stroke:ink,'stroke-width':1.6});
+  } else if (V==='B'){
+    // copper wire wound around a dark knob
+    el(s,'circle',{cx,cy,r:17,fill:'#231d1a',stroke:'#3a2a21'});
+    el(s,'path',{d:arc(R,a0,a0+Math.PI*1.5),fill:'none',stroke:'#3a2a21','stroke-width':3,'stroke-linecap':'round'});
+    el(s,'path',{d:arc(R,a0,a1),fill:'none',stroke:'#d98a4e','stroke-width':3,'stroke-linecap':'round'});
+    el(s,'circle',{cx:cx+11*Math.cos(a1),cy:cy+11*Math.sin(a1),r:2.4,fill:'#ffcf8a'});
+  } else {
+    // hairline ring, violet dot
+    el(s,'circle',{cx,cy,r:R,fill:'none',stroke:'#ddd','stroke-width':1});
+    el(s,'path',{d:arc(R,a0,a1),fill:'none',stroke:'#111','stroke-width':2});
+    el(s,'circle',{cx:cx+R*Math.cos(a1),cy:cy+R*Math.sin(a1),r:4,fill:'#5b3df5'});
+  }
+  c.appendChild(s);
+  const l=document.createElement('div'); l.className='l'; l.textContent=label; c.appendChild(l);
+  const v=document.createElement('div'); v.className='v'; v.textContent=value; c.appendChild(v);
+  g.appendChild(c);
+}
+knob('g1','Twist','38',.38); knob('g1','Env','+60',.8); knob('g1','Spin','1.2 Hz',.3);
+knob('g2','Bright','σ 0.95',.55); knob('g2','Env','+0.6',.7); knob('g2','Vel','40%',.4);
+knob('g3','Rate','0.3 Hz',.3); knob('g3','Depth','45',.45);
+knob('g4','Attack','1.2 s',.5); knob('g4','Decay','1.0 s',.4); knob('g4','Sustain','80%',.8); knob('g4','Release','2.0 s',.55); knob('g4','Glide','0 ms',0);
+knob('g5','Spread','70%',.7); knob('g5','Filter','9 kHz',.8); knob('g5','Reso','10%',.1); knob('g5','Output','-3 dB',.6);
+
+// The coil: chained arrows n^-s, s = sigma + i tau.
+const svg = document.getElementById('cs');
+requestAnimationFrame(()=>{
+  const R0 = svg.parentNode.getBoundingClientRect(); const W = R0.width, H = R0.height;
+  const sigma = 1.04, tau = 7.5, N = 600;
+  let x=0,y=0; const pts=[[0,0]];
+  for(let n=1;n<=N;n++){const a=-tau*Math.log(n), m=Math.pow(n,-sigma); x+=m*Math.cos(a); y+=m*Math.sin(a); pts.push([x,y]);}
+  let mnx=Infinity,mxx=-Infinity,mny=Infinity,mxy=-Infinity;
+  for(const [px,py] of pts){mnx=Math.min(mnx,px);mxx=Math.max(mxx,px);mny=Math.min(mny,py);mxy=Math.max(mxy,py);}
+  const sc = Math.min((W-80)/(mxx-mnx),(H-80)/(mxy-mny));
+  const ox = W/2-(mnx+mxx)/2*sc, oy = H/2+(mny+mxy)/2*sc;
+  const P = pts.map(([px,py])=>[ox+px*sc, oy-py*sc]);
+  // axes
+  if (V!=='B'){el(svg,'line',{x1:20,y1:oy,x2:W-20,y2:oy,stroke:ink2,'stroke-width':V==='A'?.6:1,'stroke-dasharray':V==='A'?'2 3':''});
+               el(svg,'line',{x1:ox,y1:20,x2:ox,y2:H-20,stroke:ink2,'stroke-width':V==='A'?.6:1,'stroke-dasharray':V==='A'?'2 3':''});}
+  // ghost of the untwisted line (tau 0): straight out along the real axis
+  // the chain
+  for(let i=0;i<N;i++){
+    const [x0,y0]=P[i],[x1,y1]=P[i+1];
+    const w = Math.max(.6, 3.2*Math.pow(i+1,-.45));
+    const o = Math.max(.25, Math.pow(i+1,-.25));
+    let col = ink;
+    if (V==='B') col = i<12 ? '#ffcf8a' : '#d98a4e';
+    if (V==='C') col = i<8 ? '#5b3df5' : '#111';
+    el(svg,'line',{x1:x0,y1:y0,x2:x1,y2:y1,stroke:col,'stroke-width':w,opacity:o,'stroke-linecap':'round'});
+    if (i<7){ // joints on the loud harmonics
+      el(svg,'circle',{cx:x1,cy:y1,r:V==='C'?3.5:2.6,fill:V==='A'?'#f2efe4':col,stroke:col,'stroke-width':1.2});
+      if (V!=='B') { const t=el(svg,'text',{x:x1+7,y:y1-6,fill:col,'font-size':V==='A'?13:11,'font-style':V==='A'?'italic':'normal'}); t.textContent=i+1; }
+    }
+  }
+  if (V==='B'){ // glow on the tip
+    const [tx,ty]=P[N]; el(svg,'circle',{cx:tx,cy:ty,r:10,fill:'#ffcf8a',opacity:.25}); el(svg,'circle',{cx:tx,cy:ty,r:3,fill:'#ffcf8a'});
+  }
+  document.getElementById('ro').textContent = V==='A' ? 's = 1.04 + 7.5i   ·   Σ n⁻ˢ' : V==='B' ? 'σ 1.04   τ 7.5   4 voices' : 'σ 1.04  ·  τ 7.5  ·  4 voices';
+});
+</script>
+</body></html>

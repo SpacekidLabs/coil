@@ -1,0 +1,35 @@
+#!/usr/bin/python3
+"""Make target/bundled/COIL.component (the AU) from the library `cargo xtask bundle` built.
+
+    cargo xtask bundle coil --release && scripts/bundle-au.py [library] [out.component]
+
+By default it takes target/release/libcoil.dylib and writes target/bundled/COIL.component;
+scripts/make-pkg.sh passes the universal binary from COIL.clap instead. The same library carries the AUv2 entry point (clap-wrapper, see src/lib.rs). Does not install.
+Signed ad hoc, like the VST3 and CLAP.
+"""
+import pathlib, plistlib, re, shutil, subprocess, sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+version = re.search(r'^version = "(.*)"', (root / 'Cargo.toml').read_text(), re.M).group(1)
+lib = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'target' / 'release' / 'libcoil.dylib'
+out = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else root / 'target' / 'bundled' / 'COIL.component'
+
+shutil.rmtree(out, ignore_errors=True)
+(out / 'Contents' / 'MacOS').mkdir(parents=True)
+shutil.copy2(lib, out / 'Contents' / 'MacOS' / 'COIL')
+major, minor, patch = (int(n) for n in version.split('.'))
+info = dict(
+    CFBundleDevelopmentRegion='English', CFBundleIdentifier='com.spacekidlabs.coil.component',
+    CFBundleName='COIL', CFBundleDisplayName='COIL', CFBundleExecutable='COIL',
+    CFBundlePackageType='BNDL', CFBundleShortVersionString=version, CFBundleVersion=version,
+    NSHighResolutionCapable=True, LSMinimumSystemVersion='11.0',
+    AudioComponents=[dict(
+        name='SpaceKidLabs: COIL', description='Synth whose harmonics wind up and unwind',
+        factoryFunction='GetPluginFactoryAUV2', type='aumu', subtype='Coil', manufacturer='SpKL',
+        version=major * 65536 + minor * 256 + patch, sandboxSafe=True)],
+)
+with (out / 'Contents' / 'Info.plist').open('wb') as f:
+    plistlib.dump(info, f)
+(out / 'Contents' / 'PkgInfo').write_text('BNDL????')
+subprocess.run(['codesign', '--force', '--sign', '-', str(out)], check=True)
+print(f'Created an AU bundle at {out}')

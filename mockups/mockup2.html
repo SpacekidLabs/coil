@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>COIL mockups</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1160px;height:780px;overflow:hidden}
+.win{width:1160px;height:780px;display:flex;flex-direction:column;gap:14px;padding:18px}
+.head{display:flex;align-items:center;gap:14px}
+.preset{display:flex;align-items:center;flex:0 0 380px;height:40px}
+.preset span{flex:1;text-align:center}
+.preset b{width:38px;text-align:center}
+.sp{flex:1}
+.seg{display:flex}
+.btn{padding:8px 12px}
+.mid{flex:1;display:flex;gap:14px;min-height:0}
+.coil{flex:1;position:relative}
+.side{width:300px;display:flex;flex-direction:column;gap:14px}
+.groups{display:flex;gap:14px;height:150px}
+.group{display:flex;flex-direction:column;gap:10px;padding:12px 14px}
+.gt{font-size:12px;letter-spacing:.16em}
+.ctrls{display:flex;flex-wrap:wrap;gap:10px 8px}
+.c{width:78px;display:flex;flex-direction:column;align-items:center;gap:4px}
+.c .l{font-size:11px;letter-spacing:.06em}
+.c .v{font-size:12px}
+.readout{position:absolute;left:16px;bottom:12px;font-size:13px}
+svg{display:block}
+#cs{position:absolute;inset:0}
+
+
+/* ===== D: PHOSPHOR — black vector screen, green glow ===== */
+.D{background:#040705;color:#7dffb0;font-family:"SF Mono",Menlo,monospace;text-shadow:0 0 6px rgba(125,255,176,.55)}
+.D .name{font-size:30px;letter-spacing:.5em;font-weight:500}
+.D .preset{border:1px solid #2f6b47;font-size:14px}
+.D .preset b{border-right:1px solid #2f6b47}.D .preset b:last-child{border-right:0;border-left:1px solid #2f6b47}
+.D .btn{border:1px solid #2f6b47;font-size:12px;margin-left:-1px}
+.D .on{background:#7dffb0;color:#040705;text-shadow:none}
+.D .coil{border:1px solid #2f6b47;background:radial-gradient(circle at 50% 50%,#0b1a10 0,#040705 75%)}
+.D .group{border:1px solid #1d4430}
+.D .gt{color:#47c27c}
+.D .c .l{color:#47c27c}
+
+/* ===== E: CLAY — glazed ceramic, terracotta + cream, soft and round ===== */
+.E{background:#e8d6c0;color:#5a2a17;font-family:"Arial Rounded MT Bold","Avenir Next",sans-serif}
+.E .name{font-size:44px;color:#b8532e;letter-spacing:.06em}
+.E .preset{background:#f6ecdc;border-radius:22px;font-size:16px;box-shadow:inset 0 2px 4px rgba(90,42,23,.25)}
+.E .btn{background:#f6ecdc;border-radius:18px;font-size:13px;margin-left:6px;box-shadow:0 3px 0 #c9ae92}
+.E .on{background:#b8532e;color:#f6ecdc;box-shadow:0 3px 0 #7d3219}
+.E .coil{background:#c4643f;border-radius:30px;box-shadow:inset 0 6px 14px rgba(0,0,0,.25),0 4px 0 #9c4527}
+.E .group{background:#f2e4d0;border-radius:24px;box-shadow:0 4px 0 #cdb294}
+.E .gt{color:#b8532e}
+.E .c .l{color:#8a5a43}
+.E .readout{color:#f6ecdc}
+
+/* ===== F: POP — yellow, thick black outlines, hot pink + blue, hard shadows ===== */
+.F{background:#ffe14d;color:#111;font-family:"Arial Black","Helvetica Neue",sans-serif}
+.F .name{font-size:50px;color:#ff3d8b;-webkit-text-stroke:3px #111;letter-spacing:.02em;text-shadow:4px 4px 0 #111}
+.F .preset{background:#fff;border:3px solid #111;box-shadow:4px 4px 0 #111;font-size:16px;border-radius:12px}
+.F .btn{background:#fff;border:3px solid #111;font-size:13px;border-radius:10px;margin-left:6px;box-shadow:3px 3px 0 #111}
+.F .on{background:#2b59ff;color:#fff}
+.F .coil{background:#2b59ff;border:3px solid #111;border-radius:18px;box-shadow:6px 6px 0 #111}
+.F .group{background:#fff;border:3px solid #111;border-radius:16px;box-shadow:5px 5px 0 #111}
+.F .gt{color:#ff3d8b;font-size:14px}
+.F .c .l{font-family:"Helvetica Neue",sans-serif;font-weight:800}
+.F .readout{color:#fff;font-family:"Helvetica Neue",sans-serif;font-weight:800}
+
+</style></head>
+<body>
+<div class="win" id="w">
+  <div class="head">
+    <div class="name" id="nm">COIL</div>
+    <div class="sp"></div>
+    <div class="preset"><b>‹</b><span>Slow Twist</span><b>›</b></div>
+    <div class="seg"><div class="btn on">Poly</div><div class="btn">Mono</div><div class="btn">Legato</div></div>
+    <div class="btn" id="mts">MTS-ESP</div>
+  </div>
+  <div class="mid">
+    <div class="coil"><svg id="cs" width="100%" height="100%"></svg><div class="readout" id="ro"></div></div>
+    <div class="side">
+      <div class="group" style="flex:1"><div class="gt">TWIST</div><div class="ctrls" id="g1"></div></div>
+      <div class="group" style="flex:1"><div class="gt">BRIGHT</div><div class="ctrls" id="g2"></div></div>
+    </div>
+  </div>
+  <div class="groups">
+    <div class="group" style="flex:1.05"><div class="gt">LFO</div><div class="ctrls" id="g3"></div></div>
+    <div class="group" style="flex:2.6"><div class="gt">AMP</div><div class="ctrls" id="g4"></div></div>
+    <div class="group" style="flex:2.4"><div class="gt">OUT</div><div class="ctrls" id="g5"></div></div>
+  </div>
+</div>
+<script>
+const V = (location.hash || '#D').slice(1);
+document.getElementById('w').classList.add(V);
+const NS = 'http://www.w3.org/2000/svg';
+function el(p, tag, a){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);p.appendChild(e);return e;}
+const T = {
+ D:{ring:'#163a25',dot:'#7dffb0',arm:'#7dffb0',track:'#1d4430',knob:'#7dffb0',glow:true},
+ E:{ring:'rgba(246,236,220,.28)',dot:'#f6ecdc',arm:'#f6ecdc',track:'#d8c3a8',knob:'#b8532e'},
+ F:{ring:'rgba(255,255,255,.35)',dot:'#ffe14d',arm:'#ff3d8b',track:'#eee',knob:'#ff3d8b',outline:'#111'},
+}[V];
+function knob(id, label, value, frac){
+  const g=document.getElementById(id); const c=document.createElement('div'); c.className='c';
+  const s=document.createElementNS(NS,'svg'); s.setAttribute('width',54); s.setAttribute('height',54);
+  const a0=Math.PI*.75, a1=a0+Math.PI*1.5*frac, cx=27, cy=27;
+  if(V==='D'){ for(let i=0;i<=20;i++){const a=a0+Math.PI*1.5*i/20, on=a<=a1+1e-6; el(s,'line',{x1:cx+15*Math.cos(a),y1:cy+15*Math.sin(a),x2:cx+(on?24:21)*Math.cos(a),y2:cy+(on?24:21)*Math.sin(a),stroke:on?'#7dffb0':'#1d4430','stroke-width':1.6});}
+    el(s,'line',{x1:cx,y1:cy,x2:cx+11*Math.cos(a1),y2:cy+11*Math.sin(a1),stroke:'#7dffb0','stroke-width':1.5});}
+  else if(V==='E'){ el(s,'circle',{cx,cy:cy+2,r:22,fill:'#cdb294'}); el(s,'circle',{cx,cy,r:22,fill:'#f6ecdc'});
+    el(s,'circle',{cx:cx+14*Math.cos(a1),cy:cy+14*Math.sin(a1),r:5,fill:'#b8532e'}); }
+  else { el(s,'circle',{cx,cy,r:22,fill:'#2b59ff',stroke:'#111','stroke-width':3});
+    el(s,'line',{x1:cx,y1:cy,x2:cx+19*Math.cos(a1),y2:cy+19*Math.sin(a1),stroke:'#111','stroke-width':7,'stroke-linecap':'round'});
+    el(s,'line',{x1:cx,y1:cy,x2:cx+19*Math.cos(a1),y2:cy+19*Math.sin(a1),stroke:'#ffe14d','stroke-width':3,'stroke-linecap':'round'}); }
+  c.appendChild(s);
+  const l=document.createElement('div'); l.className='l'; l.textContent=label; c.appendChild(l);
+  const v=document.createElement('div'); v.className='v'; v.textContent=value; c.appendChild(v); g.appendChild(c);
+}
+knob('g1','Twist','38',.38); knob('g1','Env','+60',.8); knob('g1','Spin','1.2 Hz',.3);
+knob('g2','Bright','0.95',.55); knob('g2','Env','+0.6',.7); knob('g2','Vel','40%',.4);
+knob('g3','Rate','0.3 Hz',.3); knob('g3','Depth','45',.45);
+knob('g4','Attack','1.2 s',.5); knob('g4','Decay','1.0 s',.4); knob('g4','Sustain','80%',.8); knob('g4','Release','2.0 s',.55); knob('g4','Glide','0 ms',0);
+knob('g5','Spread','70%',.7); knob('g5','Filter','9 kHz',.8); knob('g5','Reso','10%',.1); knob('g5','Output','-3 dB',.6);
+
+// Phase rings: harmonic n is ring n; its dot sits at angle -tau*log n (twist 0 = all dots straight up).
+const svg=document.getElementById('cs');
+requestAnimationFrame(()=>{
+  const R0=svg.parentNode.getBoundingClientRect(), W=R0.width, H=R0.height, cx=W/2, cy=H/2;
+  const N=24, tau=3.6, sigma=0.9, Rmax=Math.min(W,H)/2-28, r=n=>Rmax*(0.12+0.88*(n-1)/(N-1));
+  if(T.glow){const f=el(el(svg,'defs',{}),'filter',{id:'gl',x:'-50%',y:'-50%',width:'200%',height:'200%'}); el(f,'feGaussianBlur',{stdDeviation:2.2,result:'b'}); const m=el(f,'feMerge',{}); el(m,'feMergeNode',{in:'b'}); el(m,'feMergeNode',{in:'SourceGraphic'});}
+  const G=el(svg,'g',T.glow?{filter:'url(#gl)'}:{});
+  for(let n=1;n<=N;n++) el(G,'circle',{cx,cy,r:r(n),fill:'none',stroke:T.ring,'stroke-width':1});
+  const ang=n=>-Math.PI/2 - tau*Math.log(n);
+  let d=''; for(let k=0;k<=400;k++){const n=1+(N-1)*k/400; const x=cx+r(n)*Math.cos(ang(n)), y=cy+r(n)*Math.sin(ang(n)); d+=(k?'L':'M')+x.toFixed(1)+' '+y.toFixed(1);}
+  if(T.outline) el(G,'path',{d,fill:'none',stroke:T.outline,'stroke-width':7,'stroke-linecap':'round'});
+  el(G,'path',{d,fill:'none',stroke:T.arm,'stroke-width':T.outline?3.5:1.6,opacity:T.outline?1:.7,'stroke-linecap':'round'});
+  for(let n=N;n>=1;n--){const a=ang(n), x=cx+r(n)*Math.cos(a), y=cy+r(n)*Math.sin(a), s=3+11*Math.pow(n,-sigma);
+    if(T.outline) el(G,'circle',{cx:x,cy:y,r:s+2.5,fill:T.outline});
+    el(G,'circle',{cx:x,cy:y,r:s,fill:T.dot});}
+  document.getElementById('ro').textContent='twist 38 · bright 0.95 · 4 voices';
+});
+</script>
+</body></html>
