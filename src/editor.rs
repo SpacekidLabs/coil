@@ -92,6 +92,12 @@ fn style(ctx: &Context) {
     );
     // Space Grotesk first; egui's own fonts stay behind it for ‹ › σ τ and the like.
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "grotesk".into());
+    // Space Mono, only for the SpaceKidLabs logo.
+    fonts.font_data.insert(
+        "mono".into(),
+        Arc::new(FontData::from_static(include_bytes!("../assets/fonts/space-mono-latin-400-normal.ttf"))),
+    );
+    fonts.families.insert(FontFamily::Name("mono".into()), vec!["mono".into()]);
     ctx.set_fonts(fonts);
 
     let mut style = (*ctx.style()).clone();
@@ -196,7 +202,14 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
     let rect = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(at(x, y), vec2(w, h));
 
     // ── Header ──────────────────────────────────────────────
-    text(ui, at(36., 52.), Align2::LEFT_CENTER, "COIL", 64., INK);
+    let coil = ui.painter().text(at(36., 52.), Align2::LEFT_CENTER, "COIL", FontId::proportional(64.), INK);
+    // Logo round pick B: a hairline, then the SpaceKidLabs logo with an orange mark and LABS.
+    let ty = coil.center().y;
+    let rule_x = coil.max.x + 18.;
+    ui.painter().line_segment([pos2(rule_x, ty - 22.), pos2(rule_x, ty + 22.)], Stroke::new(1., INK.gamma_multiply(0.45)));
+    let logo_end = spacekidlabs(ui, pos2(rule_x + 14., ty), 0.5, ORANGE, INK);
+    // The preset controls start after the logo.
+    let sx = (logo_end - o.x + 28.).max(230.) - 230.;
 
     let current = p.preset.read().map(|s| s.clone()).unwrap_or_default();
     let total = FACTORY.len() + st.library.entries.len();
@@ -212,10 +225,10 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
         }
     };
     let step = |d: i32| -> usize { (index.map(|i| i as i32 + d).unwrap_or(0)).rem_euclid(total as i32) as usize };
-    if button(ui, rect(230., 36., 28., 32.), "‹", false, "prev").clicked() {
+    if button(ui, rect(sx + 230., 36., 28., 32.), "‹", false, "prev").clicked() {
         load(st, step(-1));
     }
-    let name_rect = rect(262., 36., 230., 32.);
+    let name_rect = rect(sx + 262., 36., 230., 32.);
     let mut name_resp = None;
     let mut save_now = false;
     if let Some(name) = st.naming.as_mut() {
@@ -253,11 +266,11 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
         }
         name_resp = Some(resp);
     }
-    if button(ui, rect(496., 36., 28., 32.), "›", false, "next").clicked() {
+    if button(ui, rect(sx + 496., 36., 28., 32.), "›", false, "next").clicked() {
         load(st, step(1));
     }
     let saving = st.naming.is_some();
-    if button(ui, rect(536., 36., 64., 32.), "SAVE", saving, "save")
+    if button(ui, rect(sx + 536., 36., 64., 32.), "SAVE", saving, "save")
         .on_hover_text("Save the faders as your own preset. Type a name, then Enter (Esc cancels).")
         .clicked()
     {
@@ -278,7 +291,7 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
             }
         }
     }
-    if button(ui, rect(604., 36., 82., 32.), "RANDOM", false, "random")
+    if button(ui, rect(sx + 604., 36., 82., 32.), "RANDOM", false, "random")
         .on_hover_text("A random but playable setting of every fader.")
         .clicked()
     {
@@ -295,12 +308,12 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
     .into_iter()
     .enumerate()
     {
-        if button(ui, rect(904. + i as f32 * 84., 36., 78., 32.), label, voicing == v, label).on_hover_text(hint).clicked() {
+        if button(ui, rect(934. + i as f32 * 84., 36., 78., 32.), label, voicing == v, label).on_hover_text(hint).clicked() {
             set(setter, &p.voicing, v);
         }
     }
     let mts_on = p.mts_esp.value();
-    if button(ui, rect(1164., 36., 90., 32.), "MTS-ESP", mts_on, "mts")
+    if button(ui, rect(1194., 36., 90., 32.), "MTS-ESP", mts_on, "mts")
         .on_hover_text(if !mts_on {
             "Off: keys play 12-TET."
         } else if mts {
@@ -312,19 +325,8 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
     {
         set(setter, &p.mts_esp, !mts_on);
     }
-    button(ui, rect(1252., 36., 32., 32.), "?", false, "help").on_hover_text(
-        "COIL · each harmonic n of a note has the level n^-σ and its phase turned by τ·log n\n\
-         (the Dirichlet series n^-s with s = σ + iτ, used as a waveform).\n\n\
-         TWIST is τ. A held twist barely changes the sound; while it MOVES the harmonics chirp\n\
-         apart by log n and snap back. Its envelope, velocity, the mod wheel and the LFO move it.\n\
-         SPIN is a steady twist speed: harmonic n sits Spin · log n Hz off, so held notes beat.\n\
-         BRIGHT is σ: up keeps the high harmonics loud. It has its own envelope and velocity.\n\
-         TIMBRE: SERIES picks which harmonics exist (all, no thirds, or Möbius: square-free, signed);\n\
-         STRETCH squeezes them in (metal) or spreads them out (bells); RIPPLE carves sweeping formants.\n\n\
-         The strands: harmonic 1 (orange) to 16, each as thick as it is loud, sliding as it twists.",
-    );
     if mts && mts_on {
-        text(ui, at(1209., 78.), Align2::CENTER_CENTER, "MASTER FOUND", 9., ORANGE);
+        text(ui, at(1239., 78.), Align2::CENTER_CENTER, "MASTER FOUND", 9., ORANGE);
     }
 
     // ── Strands ─────────────────────────────────────────────
@@ -496,7 +498,7 @@ fn draw_strands(ui: &Ui, area: Rect, p: &CoilParams, st: &mut Ui_, snap: &Snapsh
     };
     text(ui, pos2(area.max.x, area.max.y + 14.), Align2::RIGHT_CENTER, status, 10., GREY);
     text(ui, pos2(area.min.x - 6., area.max.y + 14.), Align2::LEFT_CENTER,
-        concat!("SPACEKIDLABS · ", env!("CARGO_PKG_VERSION")), 10., FAINT);
+        env!("CARGO_PKG_VERSION"), 10., FAINT);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -644,4 +646,32 @@ mod tests {
         assert_eq!(window_size_for(10.), (924, 546));
         assert_eq!(window_size_for(9000.), (2640, 1560));
     }
+}
+
+/// The SpaceKidLabs logo as in brand/logo.svg (ported from ALIAS): the 3:2 Lissajous mark,
+/// SPACEKID over a spaced-out LABS in Space Mono. `at` is the mark's left edge at its centre
+/// height; the logo's own units (mark 48 high) times `s`. The mark and LABS take `accent`,
+/// SPACEKID takes `ink`. Returns its right edge.
+fn spacekidlabs(ui: &Ui, at: Pos2, s: f32, accent: Color32, ink: Color32) -> f32 {
+    let p = |x: f32, y: f32| pos2(at.x + (x - 16.) * s, at.y + (y - 40.) * s);
+    let mark: Vec<Pos2> = (0..=240)
+        .map(|i| {
+            let t = TAU * i as f32 / 240.;
+            p(40. + 24. * (3. * t).cos(), 40. + 24. * (2. * t).sin())
+        })
+        .collect();
+    ui.painter().add(Shape::line(mark, Stroke::new(1.25, accent)));
+    let mut right = at.x;
+    // (text, size, pitch per letter, baseline, colour), in logo units; Space Mono's advance is 0.612 em.
+    for (word, size, track, base, c) in [("SPACEKID", 32., 0.1, 41.92, ink), ("LABS", 16., 1.15, 61.12, accent)] {
+        let pitch = size * (0.612 + track);
+        for (i, ch) in word.chars().enumerate() {
+            let g = ui.painter().layout_no_wrap(ch.to_string(), FontId::new(size * s, FontFamily::Name("mono".into())), c);
+            let baseline = g.rows.first().and_then(|r| r.glyphs.first()).map_or(0., |gl| gl.pos.y);
+            let pos = p(91.2 + pitch * i as f32, base) - vec2(0., baseline);
+            right = right.max(pos.x + g.size().x);
+            ui.painter().galley(pos, g, c);
+        }
+    }
+    right
 }
