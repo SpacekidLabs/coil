@@ -76,27 +76,27 @@ const BASE: Preset = Preset {
 };
 
 pub const FACTORY: [Preset; 24] = [
-    Preset { name: "First Coil", ..BASE },
+    Preset { name: "First Coil", output: -6.0, ..BASE },
     // The five ear-test takes (DIRICHLET, 2026-12-08).
     Preset {
         name: "Slow Twist",
         twist: 45.0, twist_env: 0.0, lfo_rate: 0.09, lfo_depth: 45.0, bright: 0.67,
-        attack: 1.2, decay: 1.0, sustain: 1.0, release: 2.0, spread: 0.7, ..BASE
+        attack: 1.2, decay: 1.0, sustain: 1.0, release: 2.0, spread: 0.7, output: -4.0, ..BASE
     },
     Preset {
         name: "Dark",
         twist: 70.0, twist_env: 0.0, lfo_rate: 0.13, lfo_depth: 70.0, bright: 0.39, bright_vel: 0.0,
-        attack: 0.6, decay: 1.0, sustain: 1.0, release: 1.0, cutoff: 6000.0, spread: 0.5, ..BASE
+        attack: 0.6, decay: 1.0, sustain: 1.0, release: 1.0, cutoff: 6000.0, spread: 0.5, output: -3.5, ..BASE
     },
     Preset {
         name: "Chirp Pluck",
         twist_env: 70.0, twist_decay: 0.77, bright: 0.28, bright_env: 0.6, bright_decay: 2.3,
-        attack: 0.002, decay: 2.0, sustain: 0.0, release: 0.5, ..BASE
+        attack: 0.002, decay: 2.0, sustain: 0.0, release: 0.5, output: -4.5, ..BASE
     },
     Preset {
         name: "Rhythm Twist",
         twist: 50.0, twist_env: 0.0, lfo_rate: 7.5, lfo_depth: 45.0, bright: 0.72,
-        attack: 0.05, decay: 1.0, sustain: 1.0, release: 0.4, cutoff: 10_000.0, ..BASE
+        attack: 0.05, decay: 1.0, sustain: 1.0, release: 0.4, cutoff: 10_000.0, output: -6.5, ..BASE
     },
     Preset {
         name: "Zap Bass",
@@ -108,7 +108,7 @@ pub const FACTORY: [Preset; 24] = [
     Preset {
         name: "Beating Bells",
         twist_env: 30.0, twist_decay: 0.2, spin: 3.0, bright: 0.85, bright_env: 0.3, bright_decay: 1.5,
-        attack: 0.002, decay: 3.5, sustain: 0.0, release: 3.0, spread: 0.9, output: -4.0, ..BASE
+        attack: 0.002, decay: 3.5, sustain: 0.0, release: 3.0, spread: 0.9, output: -13.0, ..BASE
     },
     Preset {
         name: "Bent Lead",
@@ -135,7 +135,7 @@ pub const FACTORY: [Preset; 24] = [
     Preset {
         name: "Coil Keys",
         twist_env: 0.0, twist_vel: 90.0, twist_decay: 0.3, bright: 0.5, bright_env: 0.4, bright_vel: 0.4,
-        bright_decay: 0.9, attack: 0.002, decay: 2.5, sustain: 0.2, release: 0.6, spread: 0.5, ..BASE
+        bright_decay: 0.9, attack: 0.002, decay: 2.5, sustain: 0.2, release: 0.6, spread: 0.5, output: -5.0, ..BASE
     },
     Preset {
         name: "Velocity Zap",
@@ -151,18 +151,18 @@ pub const FACTORY: [Preset; 24] = [
     Preset {
         name: "Wheel Smear",
         twist_env: 0.0, twist_wheel: 180.0, lfo_rate: 0.5, lfo_depth: 8.0, bright: 0.66,
-        attack: 0.4, decay: 1.0, sustain: 1.0, release: 1.5, spread: 0.7, ..BASE
+        attack: 0.4, decay: 1.0, sustain: 1.0, release: 1.5, spread: 0.7, output: -4.5, ..BASE
     },
     Preset {
         name: "Clean Saw",
         twist_env: 0.0, twist_wheel: 40.0, bright: 0.78, bright_vel: 0.0,
-        attack: 0.003, decay: 0.5, sustain: 0.9, release: 0.2, spread: 0.0, ..BASE
+        attack: 0.003, decay: 0.5, sustain: 0.9, release: 0.2, spread: 0.0, output: -4.0, ..BASE
     },
     // Timbre (coil#7–#10): series, stretch, ripple.
     Preset {
         name: "Hollow Thirds",
         series: SeriesChoice::NoThirds, twist: 25.0, twist_env: 0.0, lfo_rate: 0.15, lfo_depth: 30.0, bright: 0.7,
-        attack: 0.3, decay: 1.0, sustain: 0.9, release: 1.0, spread: 0.6, ..BASE
+        attack: 0.3, decay: 1.0, sustain: 0.9, release: 1.0, spread: 0.6, output: -5.0, ..BASE
     },
     Preset {
         name: "Mobius Reed",
@@ -173,17 +173,17 @@ pub const FACTORY: [Preset; 24] = [
     Preset {
         name: "Dull Metal",
         stretch: -0.85, twist_env: 50.0, twist_decay: 0.25, bright: 0.7, bright_env: 0.3, bright_decay: 0.8,
-        attack: 0.001, decay: 1.8, sustain: 0.0, release: 1.0, spread: 0.6, ..BASE
+        attack: 0.001, decay: 1.8, sustain: 0.0, release: 1.0, spread: 0.6, output: -7.0, ..BASE
     },
     Preset {
         name: "Gamelan",
         stretch: 0.8, twist_env: 30.0, twist_decay: 0.4, bright: 0.62, bright_env: 0.4, bright_decay: 1.2,
-        attack: 0.001, decay: 3.0, sustain: 0.0, release: 2.5, spread: 0.8, output: -4.0, ..BASE
+        attack: 0.001, decay: 3.0, sustain: 0.0, release: 2.5, spread: 0.8, output: -5.0, ..BASE
     },
     Preset {
         name: "Talking Coil",
         ripple: 0.9, ripple_density: 9.0, ripple_rate: 0.18, bright: 0.85, twist: 15.0, twist_env: 0.0,
-        lfo_rate: 0.22, lfo_depth: 20.0, attack: 0.05, decay: 1.0, sustain: 0.9, release: 0.5, output: -1.0, ..BASE
+        lfo_rate: 0.22, lfo_depth: 20.0, attack: 0.05, decay: 1.0, sustain: 0.9, release: 0.5, output: -11.5, ..BASE
     },
     Preset {
         name: "Fixed Vowel",
@@ -193,12 +193,12 @@ pub const FACTORY: [Preset; 24] = [
     Preset {
         name: "Mobius Phaser",
         series: SeriesChoice::Mobius, ripple: 0.7, ripple_density: 14.0, ripple_rate: 0.6, bright: 0.8,
-        twist_env: 0.0, attack: 0.4, decay: 1.0, sustain: 1.0, release: 1.5, spread: 0.85, output: -2.0, ..BASE
+        twist_env: 0.0, attack: 0.4, decay: 1.0, sustain: 1.0, release: 1.5, spread: 0.85, output: -6.0, ..BASE
     },
     Preset {
         name: "Bent Bells",
         stretch: 0.55, spin: 1.5, series: SeriesChoice::NoThirds, twist_env: 40.0, twist_decay: 0.3, bright: 0.7,
-        attack: 0.001, decay: 4.0, sustain: 0.0, release: 3.0, spread: 0.9, output: -4.0, ..BASE
+        attack: 0.001, decay: 4.0, sustain: 0.0, release: 3.0, spread: 0.9, output: -5.5, ..BASE
     },
 ];
 
