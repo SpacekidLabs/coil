@@ -514,7 +514,9 @@ fn preset_menu(
 ) {
     let rows = |n: usize| 24. * n as f32 + 8.;
     let users = st.library.entries.len().min(USER_ROWS);
-    let list = Rect::from_min_size(name_rect.left_bottom() + vec2(0., 6.), vec2(230., rows(FACTORY.len())));
+    // Factory presets in two columns (32 would run off the window in one).
+    let per_col = FACTORY.len().div_ceil(2);
+    let list = Rect::from_min_size(name_rect.left_bottom() + vec2(0., 6.), vec2(456., rows(per_col)));
     let mine = Rect::from_min_size(list.right_top() + vec2(6., 0.), vec2(230., rows(users.max(1)) + 22.));
     let painter = ui.painter().clone().with_layer_id(LayerId::new(Order::Foreground, Id::new("presets")));
     for r in [list, mine] {
@@ -525,7 +527,8 @@ fn preset_menu(
     let mut chosen = None;
     let mut delete = None;
     for (i, f) in FACTORY.iter().enumerate() {
-        let r = Rect::from_min_size(list.min + vec2(4., 4. + 24. * i as f32), vec2(222., 24.));
+        let (col, row) = (i / per_col, i % per_col);
+        let r = Rect::from_min_size(list.min + vec2(4. + 226. * col as f32, 4. + 24. * row as f32), vec2(222., 24.));
         let resp = ui.interact(r, Id::new("preset-row").with(i), Sense::click());
         if Some(i) == index {
             painter.rect_filled(r, 0, ORANGE);

@@ -75,7 +75,7 @@ const BASE: Preset = Preset {
     output: -3.0,
 };
 
-pub const FACTORY: [Preset; 24] = [
+pub const FACTORY: [Preset; 32] = [
     Preset { name: "First Coil", output: -6.0, ..BASE },
     // The five ear-test takes (DIRICHLET, 2026-12-08).
     Preset {
@@ -129,7 +129,7 @@ pub const FACTORY: [Preset; 24] = [
     // Twist envelopes and velocity.
     Preset {
         name: "Glass Unwind",
-        twist_env: -140.0, twist_decay: 2.5, bright: 0.9, bright_env: -0.3, bright_decay: 2.0,
+        twist_env: -100.0, twist_decay: 1.0, bright: 0.9, bright_env: -0.3, bright_decay: 2.0,
         attack: 0.01, decay: 4.0, sustain: 0.3, release: 2.0, spread: 0.9, output: -5.0, ..BASE
     },
     Preset {
@@ -199,6 +199,52 @@ pub const FACTORY: [Preset; 24] = [
         name: "Bent Bells",
         stretch: 0.55, spin: 1.5, series: SeriesChoice::NoThirds, twist_env: 40.0, twist_decay: 0.3, bright: 0.7,
         attack: 0.001, decay: 4.0, sustain: 0.0, release: 3.0, spread: 0.9, output: -5.5, ..BASE
+    },
+    // Ear test 2026-12-14 (NAPKIN "COIL · presets"): the new ones starred.
+    Preset {
+        name: "Sub Coil",
+        twist_env: 60.0, twist_decay: 0.15, bright: 0.35, bright_env: 0.3, bright_decay: 0.3,
+        attack: 0.002, decay: 0.4, sustain: 0.7, release: 0.12, voicing: Voicing::Mono, glide: 0.03,
+        spread: 0.0, cutoff: 1800.0, reso: 0.25, output: 5.0, ..BASE
+    },
+    Preset {
+        name: "Squeezed Bass",
+        stretch: -0.2, twist_env: 90.0, twist_decay: 0.2, bright: 0.45, bright_env: 0.4, bright_decay: 0.4,
+        attack: 0.002, decay: 0.5, sustain: 0.5, release: 0.15, voicing: Voicing::Mono,
+        spread: 0.1, cutoff: 5000.0, output: 5.5, ..BASE
+    },
+    Preset {
+        name: "Music Box",
+        stretch: 0.1, spin: 0.8, twist_env: 20.0, twist_decay: 0.1, bright: 0.88, bright_env: -0.3, bright_decay: 0.5,
+        attack: 0.001, decay: 1.2, sustain: 0.0, release: 1.0, spread: 0.7, cutoff: 12_000.0, output: -4.8, ..BASE
+    },
+    Preset {
+        name: "Spin Organ",
+        series: SeriesChoice::NoThirds, spin: 0.3, twist: 10.0, twist_env: 0.0, bright: 0.55, bright_vel: 0.0,
+        attack: 0.01, decay: 1.0, sustain: 1.0, release: 0.15, spread: 0.6, cutoff: 8000.0, output: -3.7, ..BASE
+    },
+    Preset {
+        name: "Vowel Choir",
+        ripple: 0.75, ripple_density: 7.0, ripple_rate: 0.08, spin: 0.25, twist: 20.0, twist_env: 0.0,
+        lfo_rate: 0.12, lfo_depth: 20.0, bright: 0.75, attack: 1.2, decay: 2.0, sustain: 1.0, release: 2.5,
+        spread: 0.9, cutoff: 7000.0, output: -6.9, ..BASE
+    },
+    Preset {
+        name: "Twisted Strings",
+        spin: 0.25, twist: 35.0, twist_env: 0.0, lfo_rate: 0.25, lfo_depth: 35.0, ripple: 0.3, ripple_density: 12.0,
+        ripple_rate: 0.1, bright: 0.68, attack: 0.6, decay: 1.5, sustain: 1.0, release: 1.8, spread: 1.0,
+        cutoff: 9000.0, output: -6.0, ..BASE
+    },
+    Preset {
+        name: "Wide Swell",
+        twist_env: -80.0, twist_decay: 3.0, bright: 0.7, bright_env: -0.4, bright_decay: 3.0,
+        attack: 2.0, decay: 2.0, sustain: 1.0, release: 3.0, spread: 1.0, cutoff: 10_000.0, output: -0.9, ..BASE
+    },
+    Preset {
+        name: "Stretch Lead",
+        stretch: 0.3, spin: -1.0, twist_env: 50.0, twist_decay: 0.3, bright: 0.78,
+        attack: 0.01, decay: 0.8, sustain: 0.75, release: 0.3, voicing: Voicing::Mono, glide: 0.04,
+        spread: 0.4, cutoff: 11_000.0, output: 2.0, ..BASE
     },
 ];
 

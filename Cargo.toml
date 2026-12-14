@@ -1,6 +1,6 @@
 [package]
 name = "coil"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "COIL: a synth whose harmonics wind up and unwind. Harmonic n is weighted n^-s and its phase twisted by log n"

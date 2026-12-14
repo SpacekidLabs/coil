@@ -27,7 +27,7 @@ Every note is a sum of harmonics. Harmonic *n* has the level *n*^−σ and its p
 The window shows harmonics 1–16 as strands across the width, each as thick as it is loud,
 sliding as it twists.
 
-24 factory presets, including the five DIRICHLET ear-test sounds. **SAVE** stores the faders as
+32 factory presets, including the five DIRICHLET ear-test sounds. **SAVE** stores the faders as
 your own preset in `~/Library/Audio/Presets/SpaceKidLabs/COIL`
 (`%APPDATA%\Audio\Presets\SpaceKidLabs\COIL` on Windows).
 
