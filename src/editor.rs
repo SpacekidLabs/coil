@@ -28,13 +28,15 @@ const MAX_WIDTH: f32 = 2640.;
 const MARGIN: f32 = 36.;
 const CONTENT_W: f32 = WIDTH - 2. * MARGIN;
 
-/// The user's presets shown in the menu.
+/// The user's presets shown in the menu at most; past that, ‹ › page through them.
 const USER_ROWS: usize = 24;
 
 struct Ui_ {
     /// Each strand's height as drawn: rises at once, falls slowly.
     shown: [f32; SHOWN],
     menu: bool,
+    /// The page of your presets shown in the preset menu.
+    user_page: usize,
     rng: u32,
     library: Library,
     naming: Option<String>,
@@ -46,7 +48,7 @@ impl Default for Ui_ {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or(1);
-        Self { shown: [0.0; SHOWN], menu: false, rng: seed | 1, library: Library::user(), naming: None }
+        Self { shown: [0.0; SHOWN], menu: false, user_page: 0, rng: seed | 1, library: Library::user(), naming: None }
     }
 }
 
@@ -513,11 +515,20 @@ fn preset_menu(
     load: &dyn Fn(&Ui_, usize),
 ) {
     let rows = |n: usize| 24. * n as f32 + 8.;
-    let users = st.library.entries.len().min(USER_ROWS);
+    // As many of your presets as fit above the bottom of the window, a page at a time.
+    let all = st.library.entries.len();
+    let room = ((ui.ctx().screen_rect().bottom() - name_rect.bottom() - 6. - 22. - 8. - 12.) / 24.).floor();
+    let per_page = (room.max(4.) as usize).min(USER_ROWS);
+    let pages = all.div_ceil(per_page).max(1);
+    if st.user_page >= pages {
+        st.user_page = pages - 1;
+    }
+    let first = st.user_page * per_page;
+    let users = all.saturating_sub(first).min(per_page);
     // Factory presets in two columns (32 would run off the window in one).
     let per_col = FACTORY.len().div_ceil(2);
     let list = Rect::from_min_size(name_rect.left_bottom() + vec2(0., 6.), vec2(456., rows(per_col)));
-    let mine = Rect::from_min_size(list.right_top() + vec2(6., 0.), vec2(230., rows(users.max(1)) + 22.));
+    let mine = Rect::from_min_size(list.right_top() + vec2(6., 0.), vec2(230., rows(if pages > 1 { per_page } else { users.max(1) }) + 22.));
     let painter = ui.painter().clone().with_layer_id(LayerId::new(Order::Foreground, Id::new("presets")));
     for r in [list, mine] {
         painter.rect_filled(r.translate(vec2(4., 4.)), 0, INK);
@@ -542,14 +553,41 @@ fn preset_menu(
         }
     }
     painter.text(mine.min + vec2(12., 13.), Align2::LEFT_CENTER, "YOURS", FontId::proportional(11.), ORANGE);
+    if pages > 1 {
+        // ‹ 25–48 of 60 › in the header; the wheel over the list turns pages too.
+        let next = Rect::from_min_size(pos2(mine.right() - 28., mine.top() + 2.), vec2(24., 22.));
+        let prev = next.translate(vec2(-26., 0.));
+        let mut turn = 0i32;
+        for (r, step, glyph) in [(prev, -1, "‹"), (next, 1, "›")] {
+            let can = if step < 0 { st.user_page > 0 } else { st.user_page + 1 < pages };
+            let resp = ui.interact(r, Id::new("preset-page").with(step), Sense::click());
+            if can && resp.hovered() {
+                painter.rect_filled(r, 0, TRACK.gamma_multiply(0.6));
+            }
+            painter.text(r.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(16.), if can { ORANGE } else { GREY });
+            if can && resp.clicked() {
+                turn = step;
+            }
+        }
+        let over = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| mine.contains(p));
+        let wheel = if over { ui.input(|i| i.raw_scroll_delta.y + i.raw_scroll_delta.x) } else { 0. };
+        if wheel < 0. && st.user_page + 1 < pages {
+            turn = 1;
+        } else if wheel > 0. && st.user_page > 0 {
+            turn = -1;
+        }
+        st.user_page = (st.user_page as i32 + turn).clamp(0, pages as i32 - 1) as usize;
+        let shown = format!("{}–{} of {all}", first + 1, first + users);
+        painter.text(pos2(prev.left() - 4., prev.center().y), Align2::RIGHT_CENTER, shown, FontId::proportional(11.), GREY);
+    }
     if users == 0 {
         painter.text(mine.min + vec2(12., 38.), Align2::LEFT_CENTER, "none yet: SAVE", FontId::proportional(13.), GREY);
     }
-    for (j, (u, _)) in st.library.entries.iter().take(users).enumerate() {
-        let i = FACTORY.len() + j;
+    for (j, (u, _)) in st.library.entries.iter().skip(first).take(users).enumerate() {
+        let i = FACTORY.len() + first + j;
         let r = Rect::from_min_size(mine.min + vec2(4., 26. + 24. * j as f32), vec2(222., 24.));
         let x = Rect::from_min_size(r.right_top() - vec2(24., 0.), vec2(24., 24.));
-        let x_resp = ui.interact(x, Id::new("preset-del").with(j), Sense::click()).on_hover_text("delete this preset");
+        let x_resp = ui.interact(x, Id::new("preset-del").with(first + j), Sense::click()).on_hover_text("delete this preset");
         let resp = ui.interact(r, Id::new("preset-row").with(i), Sense::click());
         if Some(i) == index {
             painter.rect_filled(r, 0, ORANGE);
