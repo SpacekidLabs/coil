@@ -6,6 +6,8 @@ VST3 · CLAP · AU (macOS) · VST3 + CLAP (Windows) · by SpaceKidLabs
 
 ![COIL's editor](docs/editor.png)
 
+The manual: [spacekidlabs.com/tools/coil/manual](https://spacekidlabs.com/tools/coil/manual)
+
 ## What it does
 
 Every note is a sum of harmonics. Harmonic *n* has the level *n*^−σ and its phase turned by
