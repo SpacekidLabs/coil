@@ -7,6 +7,7 @@ use crate::engine::{series_sign, stretch_exponent, Series, Snapshot, SHOWN};
 use crate::presets::{self, Library, FACTORY};
 use crate::update_check::{BannerStyle, UpdateCheck};
 use crate::view::View;
+use crate::fx::{self, KNOBS, SLOTS, SPECS};
 use crate::{CoilParams, SeriesChoice, Voicing};
 use nih_plug::prelude::*;
 use nih_plug_egui::{create_egui_editor, egui::*, EguiState};
@@ -31,7 +32,29 @@ const CONTENT_W: f32 = WIDTH - 2. * MARGIN;
 /// The user's presets shown in the menu at most; past that, ‹ › page through them.
 const USER_ROWS: usize = 24;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Sound,
+    Effects,
+}
+
+/// A menu over the rack.
+#[derive(Clone, Copy, PartialEq)]
+enum Pop {
+    None,
+    /// The add menu for an empty slot.
+    Add(usize),
+    /// A slot's mode list.
+    Mode(usize),
+}
+
 struct Ui_ {
+    /// SOUND or EFFECTS: which row of faders shows under the strands.
+    page: Page,
+    /// The rack slot being dragged to another slot, if any.
+    drag: Option<usize>,
+    /// The rack's open menu, if any.
+    pop: Pop,
     /// Each strand's height as drawn: rises at once, falls slowly.
     shown: [f32; SHOWN],
     menu: bool,
@@ -48,7 +71,10 @@ impl Default for Ui_ {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or(1);
-        Self { shown: [0.0; SHOWN], menu: false, user_page: 0, rng: seed | 1, library: Library::user(), naming: None }
+        let page = if cfg!(feature = "demo") && std::env::var("COIL_FX").is_ok() { Page::Effects } else { Page::Sound };
+        // Dev only: COIL_POP=add opens the add menu on slot 3 (screenshots).
+        let pop = if cfg!(feature = "demo") && std::env::var("COIL_POP").is_ok() { Pop::Add(2) } else { Pop::None };
+        Self { page, drag: None, pop, shown: [0.0; SHOWN], menu: false, user_page: 0, rng: seed | 1, library: Library::user(), naming: None }
     }
 }
 
@@ -141,6 +167,12 @@ fn set<P: Param>(setter: &ParamSetter, p: &P, v: P::Plain) {
 /// from the middle. The cap is orange for the twist group.
 #[allow(clippy::too_many_arguments)]
 fn fader<P: Param>(ui: &mut Ui, setter: &ParamSetter, p: &P, x: f32, top: f32, bottom: f32, label: &str, hint: &str, accent: bool, bipolar: bool) {
+    fader_dim(ui, setter, p, x, top, bottom, label, hint, accent, bipolar, false)
+}
+
+/// The same fader, drawn pale when `dim` (its effect is off).
+#[allow(clippy::too_many_arguments)]
+fn fader_dim<P: Param>(ui: &mut Ui, setter: &ParamSetter, p: &P, x: f32, top: f32, bottom: f32, label: &str, hint: &str, accent: bool, bipolar: bool, dim: bool) {
     let rect = Rect::from_min_max(pos2(x - 20., top - 10.), pos2(x + 20., bottom + 10.));
     let response = ui.interact(rect, ui.id().with(p.name()), Sense::click_and_drag());
     let drag_id = response.id.with("drag");
@@ -183,16 +215,16 @@ fn fader<P: Param>(ui: &mut Ui, setter: &ParamSetter, p: &P, x: f32, top: f32, b
     painter.line_segment([pos2(x, top), pos2(x, bottom)], track);
     let from = if bipolar { bottom - height * 0.5 } else { bottom };
     if (from - y).abs() > 0.5 {
-        painter.line_segment([pos2(x, from), pos2(x, y)], Stroke::new(6., INK));
+        painter.line_segment([pos2(x, from), pos2(x, y)], Stroke::new(6., if dim { FAINT } else { INK }));
     }
     if bipolar {
         painter.line_segment([pos2(x - 7., from), pos2(x + 7., from)], Stroke::new(1., GREY));
     }
     let active = response.hovered() || response.dragged();
     let cap = Rect::from_center_size(pos2(x, y), vec2(if active { 32. } else { 28. }, 12.));
-    painter.rect_filled(cap, 0, if accent { ORANGE } else { INK });
-    text(ui, pos2(x, bottom + 22.), Align2::CENTER_CENTER, label, 10., INK);
-    text(ui, pos2(x, bottom + 38.), Align2::CENTER_CENTER, p.normalized_value_to_string(v, true), 10., if active { ORANGE } else { GREY });
+    painter.rect_filled(cap, 0, if dim { FAINT } else if accent { ORANGE } else { INK });
+    text(ui, pos2(x, bottom + 22.), Align2::CENTER_CENTER, label, 10., if dim { FAINT } else { INK });
+    text(ui, pos2(x, bottom + 38.), Align2::CENTER_CENTER, p.normalized_value_to_string(v, true), 10., if active { ORANGE } else if dim { FAINT } else { GREY });
     response
         .on_hover_cursor(CursorIcon::ResizeVertical)
         .on_hover_text(format!("{hint}\nDrag or scroll · Shift for fine control · Double-click resets"));
@@ -221,9 +253,9 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
         .or_else(|| st.library.entries.iter().position(|(u, _)| u.name == current).map(|i| FACTORY.len() + i));
     let load = |st: &Ui_, i: usize| {
         if let Some(f) = FACTORY.get(i) {
-            presets::apply(setter, p, f);
+            presets::load(setter, p, f, f.name);
         } else if let Some((u, _)) = st.library.entries.get(i - FACTORY.len()) {
-            presets::apply_named(setter, p, &u.values, &u.name);
+            presets::load(setter, p, &u.values, &u.name);
         }
     };
     let step = |d: i32| -> usize { (index.map(|i| i as i32 + d).unwrap_or(0)).rem_euclid(total as i32) as usize };
@@ -294,11 +326,11 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
         }
     }
     if button(ui, rect(sx + 604., 36., 82., 32.), "RANDOM", false, "random")
-        .on_hover_text("A random but playable setting of every fader.")
+        .on_hover_text("A random but playable sound, and a random rack of up to three effects (unless LOCK EFFECTS is on).")
         .clicked()
     {
         let preset = presets::random(|| st.rand(), "Random");
-        presets::apply(setter, p, &preset);
+        presets::load(setter, p, &preset, "Random");
     }
 
     let voicing = p.voicing.value();
@@ -310,7 +342,7 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
     .into_iter()
     .enumerate()
     {
-        if button(ui, rect(934. + i as f32 * 84., 36., 78., 32.), label, voicing == v, label).on_hover_text(hint).clicked() {
+        if button(ui, rect(976. + i as f32 * 72., 36., 68., 32.), label, voicing == v, label).on_hover_text(hint).clicked() {
             set(setter, &p.voicing, v);
         }
     }
@@ -331,9 +363,51 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
         text(ui, at(1239., 78.), Align2::CENTER_CENTER, "MASTER FOUND", 9., ORANGE);
     }
 
+    // SOUND | EFFECTS: swaps the row of faders; the strands stay.
+    let seg = rect(sx + 700., 36., 140., 32.);
+    ui.painter().rect_stroke(seg, 0, Stroke::new(2., INK), StrokeKind::Inside);
+    for (j, (label, page, hint)) in [
+        ("SOUND", Page::Sound, "The coil's faders."),
+        ("EFFECTS", Page::Effects, "Up to five effects after the coil. Click an empty slot to add one; drag a slot's number to move it."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let r = if j == 0 { Rect::from_min_size(seg.min, vec2(60., 32.)) } else { Rect::from_min_max(seg.min + vec2(60., 0.), seg.max) };
+        let on = st.page == page;
+        let resp = ui.interact(r, ui.id().with(("page", j)), Sense::click());
+        if on {
+            ui.painter().rect_filled(r, 0, INK);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r.shrink(2.), 0, TRACK.gamma_multiply(0.6));
+        }
+        // Lit when an effect is on, so it shows from the SOUND page too.
+        let lit = j == 1 && p.fx_settings().slots.iter().any(|s| s.kind.is_some() && s.s.on);
+        text(ui, r.center(), Align2::CENTER_CENTER, label, 12., if on { PAPER } else { INK });
+        if lit {
+            ui.painter().circle_filled(pos2(r.max.x - 7., r.min.y + 7.), 3., ORANGE);
+        }
+        if resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).clicked() {
+            st.page = page;
+            st.drag = None;
+            st.pop = Pop::None;
+        }
+    }
+
     // ── Strands ─────────────────────────────────────────────
-    let area = rect(MARGIN, 92., CONTENT_W, 450.);
-    draw_strands(ui, area, p, st, snap);
+    // On EFFECTS the strands make room for the rack (layout 1 "Under the strands").
+    let area = rect(MARGIN, 92., CONTENT_W, if st.page == Page::Effects { 222. } else { 450. });
+    let chain = (st.page == Page::Effects).then(|| chain_text(p));
+    draw_strands(ui, area, p, st, snap, chain);
+    lock_toggle(ui, setter, p, pos2(area.min.x + 52., area.max.y + 14.));
+
+    if st.page == Page::Effects {
+        effects_row(ui, setter, p, st);
+        if st.menu {
+            preset_menu(ui, setter, p, st, name_rect, index, name_resp.as_ref(), &load);
+        }
+        return;
+    }
 
     // ── Faders ──────────────────────────────────────────────
     let top = 604.;
@@ -416,11 +490,487 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, snap: &
     }
 }
 
+/// The rack in its order, for the line under the strands: "DIODE › CHORUS · TAPE OFF · 3 OF 5".
+fn chain_text(p: &CoilParams) -> String {
+    let s = p.fx_settings();
+    let used: Vec<_> = s.slots.iter().filter_map(|sl| sl.kind.map(|k| (k, sl.s.on))).collect();
+    if used.is_empty() {
+        return format!("NO EFFECTS · ADD UP TO {SLOTS}");
+    }
+    let on: Vec<&str> = used.iter().filter(|u| u.1).map(|u| SPECS[u.0].name).collect();
+    let off: Vec<&str> = used.iter().filter(|u| !u.1).map(|u| SPECS[u.0].name).collect();
+    let mut t = if on.is_empty() { "ALL OFF".to_string() } else { on.join(" › ") };
+    if !off.is_empty() && !on.is_empty() {
+        t += &format!(" · {} OFF", off.join(" "));
+    }
+    format!("{t} · {} OF {SLOTS}", used.len())
+}
+
+/// LOCK EFFECTS, beside the version under the strands (on both pages): a padlock and the words,
+/// orange when locked.
+fn lock_toggle(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, at: Pos2) {
+    let on = p.fx_lock.value();
+    let r = Rect::from_min_size(at - vec2(4., 9.), vec2(112., 18.));
+    let resp = ui.interact(r, ui.id().with("fx_lock"), Sense::click());
+    let ink = if on { ORANGE } else if resp.hovered() { INK } else { GREY };
+    // Padlock: body and shackle (open when unlocked).
+    let body = Rect::from_min_size(at + vec2(0., -3.), vec2(10., 8.));
+    ui.painter().rect_filled(body, 1, ink);
+    let c = pos2(body.center().x, body.top());
+    let lift = if on { 0. } else { -2.5 };
+    let pts: Vec<Pos2> = (0..=12)
+        .map(|q| {
+            let a = std::f32::consts::PI * (1. + q as f32 / 12.);
+            c + vec2(a.cos() * 3.4, a.sin() * 3.8 + lift)
+        })
+        .collect();
+    ui.painter().add(Shape::line(pts, Stroke::new(1.6, ink)));
+    if !on {
+        ui.painter().line_segment([c + vec2(3.4, lift), c + vec2(3.4, 0.)], Stroke::new(1.6, ink));
+    }
+    text(ui, at + vec2(16., 0.), Align2::LEFT_CENTER, "LOCK EFFECTS", 10., ink);
+    if resp
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(if on {
+            "Locked: switching presets and RANDOM keep the effects rack. Click to unlock."
+        } else {
+            "Unlocked: each preset brings its own effects, RANDOM rolls new ones. Click to keep the rack as it is."
+        })
+        .clicked()
+    {
+        set(setter, &p.fx_lock, !on);
+    }
+}
+
+/// Six dots: the handle you drag a slot by.
+fn grip(ui: &Ui, at: Pos2, color: Color32) {
+    for row in 0..3 {
+        for col in 0..2 {
+            ui.painter().circle_filled(at + vec2(col as f32 * 4., row as f32 * 4. - 4.), 1.2, color);
+        }
+    }
+}
+
+// The rack's geometry (layout 1 "Under the strands", NAPKIN "COIL · effects rack").
+const RACK_TOP: f32 = 344.;
+const RACK_BOTTOM: f32 = 766.;
+const RACK_GAP: f32 = 12.;
+const SLOT_W: f32 = (CONTENT_W - (SLOTS as f32 - 1.) * RACK_GAP) / SLOTS as f32;
+const MIX_H: f32 = 44.;
+
+fn slot_rect(o: Pos2, i: usize) -> Rect {
+    Rect::from_min_max(o + vec2(MARGIN + i as f32 * (SLOT_W + RACK_GAP), RACK_TOP), o + vec2(MARGIN + i as f32 * (SLOT_W + RACK_GAP) + SLOT_W, RACK_BOTTOM))
+}
+
+/// A knob or slider: drag (Shift fine), scroll, double-click resets (as in MULTI).
+fn drag_param<P: Param>(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, p: &P, setter: &ParamSetter, vertical: bool, hint: &str) -> Response {
+    let response = ui.interact(rect, ui.id().with(("drag", id)), Sense::click_and_drag());
+    let drag_id = response.id.with("v");
+    if response.drag_started() {
+        setter.begin_set_parameter(p);
+        ui.data_mut(|d| d.insert_temp(drag_id, p.unmodulated_normalized_value()));
+    }
+    if response.dragged() {
+        let fine = if ui.input(|i| i.modifiers.shift) { 0.15 } else { 1. };
+        let d = response.drag_delta();
+        let step = if vertical { -d.y / 160. } else { d.x / rect.width().max(80.) } * fine;
+        let v = (ui.data(|d| d.get_temp::<f32>(drag_id)).unwrap_or(0.) + step).clamp(0., 1.);
+        ui.data_mut(|d| d.insert_temp(drag_id, v));
+        setter.set_parameter_normalized(p, v);
+    }
+    if response.drag_stopped() {
+        setter.end_set_parameter(p);
+    }
+    if response.hovered() {
+        let scroll = ui.input(|i| i.raw_scroll_delta.y);
+        if scroll != 0. {
+            let s = if ui.input(|i| i.modifiers.shift) { 0.0002 } else { 0.002 };
+            setter.begin_set_parameter(p);
+            setter.set_parameter_normalized(p, (p.unmodulated_normalized_value() + scroll * s).clamp(0., 1.));
+            setter.end_set_parameter(p);
+        }
+        ui.ctx().set_cursor_icon(if vertical { CursorIcon::ResizeVertical } else { CursorIcon::ResizeHorizontal });
+    }
+    response.on_hover_text(format!("{hint}\nDrag or scroll · Shift for fine control · Double-click resets"))
+}
+
+/// A knob: a 270° track, the value as an orange arc (from the middle for ± knobs), an ink
+/// ring and pointer.
+fn knob(ui: &Ui, c: Pos2, rad: f32, v: f32, both: bool, hot: bool, dim: bool) {
+    let pi = std::f32::consts::PI;
+    let a0 = -225f32.to_radians();
+    let w = if rad > 24. { 5. } else { 3. };
+    let arc = |from: f32, to: f32| -> Vec<Pos2> {
+        let (from, to) = if to < from { (to, from) } else { (from, to) };
+        let n = ((to - from) / 0.06).ceil().max(2.) as usize;
+        (0..=n).map(|i| { let a = from + (to - from) * i as f32 / n as f32; c + vec2(a.cos(), a.sin()) * rad }).collect()
+    };
+    let ink = if dim { FAINT } else { INK };
+    ui.painter().add(Shape::line(arc(a0, a0 + 1.5 * pi), Stroke::new(w, TRACK)));
+    let a1 = a0 + v.clamp(0., 1.) * 1.5 * pi;
+    let from = if both { -pi / 2. } else { a0 };
+    if (a1 - from).abs() > 0.01 {
+        ui.painter().add(Shape::line(arc(from, a1), Stroke::new(w, if dim { FAINT } else { ORANGE })));
+    }
+    let inner = rad * 0.72;
+    ui.painter().circle_stroke(c, inner, Stroke::new(if rad > 24. { 4. } else { 2.5 }, ink));
+    ui.painter().line_segment([c, c + vec2(a1.cos(), a1.sin()) * inner], Stroke::new(if hot { 4.5 } else if rad > 24. { 4. } else { 2.5 }, ink));
+}
+
+/// The EFFECTS page: five slots under the strands. A full slot: grip + number + name, on/off
+/// square and × (take it out), the mode menu, a picture of what its knobs do, the big knob, three
+/// small ones and MIX. An empty slot: + ADD EFFECT, click for the menu.
+/// Drag a slot's grip onto another slot to swap them.
+fn effects_row(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_) {
+    let o = ui.max_rect().min;
+    let rack = p.fx_settings();
+    let first_empty = rack.slots.iter().position(|s| s.kind.is_none());
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let mut opened = false;
+
+    for i in 0..SLOTS {
+        let r = slot_rect(o, i);
+        let sp = &p.slots[i];
+        let Some(k) = sp.kind() else {
+            // Empty: dashed outline, + ADD EFFECT.
+            let resp = ui.interact(r, ui.id().with(("add", i)), Sense::click());
+            let hot = resp.hovered() || st.pop == Pop::Add(i) || (st.drag.is_some() && pointer.is_some_and(|q| r.contains(q)));
+            let line = if hot { ORANGE } else { FAINT };
+            dashed_rect(ui, r, line);
+            text(ui, r.min + vec2(12., 14.), Align2::LEFT_CENTER, i + 1, 10., FAINT);
+            let main = first_empty == Some(i) || hot;
+            let ink = if main { INK } else { FAINT };
+            let c = r.center();
+            ui.painter().line_segment([c + vec2(-11., -16.), c + vec2(11., -16.)], Stroke::new(4., ink));
+            ui.painter().line_segment([c + vec2(0., -27.), c + vec2(0., -5.)], Stroke::new(4., ink));
+            text(ui, c + vec2(0., 16.), Align2::CENTER_CENTER, "ADD EFFECT", 13., ink);
+            if main {
+                text(ui, c + vec2(0., 34.), Align2::CENTER_CENTER, "click to pick one", 10., GREY);
+            }
+            if resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Add an effect to this slot.").clicked() {
+                st.pop = if st.pop == Pop::Add(i) { Pop::None } else { Pop::Add(i) };
+                opened = true;
+            }
+            continue;
+        };
+        let spec = &SPECS[k];
+        let set_ = sp.setting().s;
+        let on = set_.on;
+        let dim = !on;
+        let dragging = st.drag == Some(i);
+        let ink = if dim { FAINT } else { INK };
+        ui.painter().rect_filled(r, 0, SHEET);
+        ui.painter().rect_stroke(r, 0, Stroke::new(2., if dragging { ORANGE } else if dim { FAINT } else { INK }), StrokeKind::Inside);
+        if st.drag.is_some() && !dragging && pointer.is_some_and(|q| r.contains(q)) {
+            ui.painter().rect_stroke(r.shrink(3.), 0, Stroke::new(2., ORANGE), StrokeKind::Inside);
+        }
+
+        // Title: grip + number + name (the drag handle), on/off, ×.
+        let ty = r.top() + 20.;
+        let handle = Rect::from_min_max(pos2(r.left() + 6., ty - 12.), pos2(r.right() - 58., ty + 12.));
+        let hr = ui.interact(handle, ui.id().with(("slotdrag", i)), Sense::click_and_drag());
+        grip(ui, pos2(r.left() + 14., ty), if hr.hovered() || dragging { INK } else { FAINT });
+        text(ui, pos2(r.left() + 28., ty), Align2::LEFT_CENTER, i + 1, 10., GREY);
+        text(ui, pos2(r.left() + 40., ty), Align2::LEFT_CENTER, spec.name, 16., if dim { FAINT } else { ORANGE });
+        if hr.drag_started() {
+            st.drag = Some(i);
+            st.pop = Pop::None;
+        }
+        if hr.drag_stopped() {
+            if let (Some(from), Some(pos)) = (st.drag.take(), pointer.or(hr.interact_pointer_pos())) {
+                if let Some(to) = (0..SLOTS).find(|&j| slot_rect(o, j).contains(pos)) {
+                    if to != from {
+                        let (a, b) = (p.slots[from].setting(), p.slots[to].setting());
+                        presets::set_slot(setter, &p.slots[from], &b);
+                        presets::set_slot(setter, &p.slots[to], &a);
+                    }
+                }
+            }
+        }
+        hr.on_hover_cursor(CursorIcon::Grab).on_hover_text("Drag onto another slot to swap them.");
+
+        let sw = Rect::from_center_size(pos2(r.right() - 40., ty), vec2(15., 15.));
+        let swr = ui.interact(sw.expand(4.), ui.id().with(("slot_on", i)), Sense::click());
+        if on {
+            ui.painter().rect_filled(sw, 0, ORANGE);
+        } else {
+            ui.painter().rect_stroke(sw, 0, Stroke::new(2., if swr.hovered() { INK } else { GREY }), StrokeKind::Inside);
+        }
+        if swr.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if on { "On: click to switch off." } else { "Off: click to switch on." }).clicked() {
+            set(setter, &sp.on, !on);
+        }
+        let xr = Rect::from_center_size(pos2(r.right() - 16., ty), vec2(18., 18.));
+        let xresp = ui.interact(xr, ui.id().with(("slot_x", i)), Sense::click());
+        text(ui, xr.center(), Align2::CENTER_CENTER, "×", 17., if xresp.hovered() { ORANGE } else { GREY });
+        if xresp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Take this effect out of the rack.").clicked() {
+            set(setter, &sp.fx, 0);
+            st.pop = Pop::None;
+        }
+
+        // Mode menu (TAPE and MÖBIUS have one mode: no menu).
+        if spec.modes.len() > 1 {
+            let label = spec.modes[set_.mode];
+            let g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(11.), ink);
+            let chip = Rect::from_min_size(pos2(r.left() + 12., r.top() + 40.), vec2(g.size().x + 30., 22.));
+            let cr = ui.interact(chip, ui.id().with(("mode", i)), Sense::click());
+            let open = st.pop == Pop::Mode(i);
+            if open {
+                ui.painter().rect_filled(chip, 0, INK);
+            } else if cr.hovered() {
+                ui.painter().rect_filled(chip, 0, TRACK.gamma_multiply(0.6));
+            }
+            ui.painter().rect_stroke(chip, 0, Stroke::new(1.5, ink), StrokeKind::Inside);
+            let fg = if open { PAPER } else { ink };
+            text(ui, chip.left_center() + vec2(8., 0.), Align2::LEFT_CENTER, label, 11., fg);
+            let tri = chip.right_center() - vec2(11., 0.);
+            ui.painter().add(Shape::convex_polygon(vec![tri + vec2(-4., -2.), tri + vec2(4., -2.), tri + vec2(0., 3.)], fg, Stroke::NONE));
+            if cr.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(spec.mode_hints[set_.mode]).clicked() {
+                st.pop = if open { Pop::None } else { Pop::Mode(i) };
+                opened = true;
+            }
+        }
+
+        // The picture: what the knobs do.
+        let pic = Rect::from_min_size(pos2(r.left() + 12., r.top() + 72.), vec2(SLOT_W - 24., 50.));
+        ui.painter().rect_filled(pic, 0, PAPER);
+        ui.painter().rect_stroke(pic, 0, Stroke::new(1.5, TRACK), StrokeKind::Inside);
+        let kv: [f32; KNOBS] = std::array::from_fn(|j| sp.knob(j).unmodulated_normalized_value());
+        let t = ui.input(|inp| inp.time) as f32;
+        picture(ui, pic.shrink2(vec2(7., 6.)), k, kv, set_.mode, if on { t } else { 0. }, ink);
+
+        // The big knob, then three small.
+        for j in 0..KNOBS {
+            let kn = &spec.knobs[j];
+            let param = sp.knob(j);
+            let (c, rad, hit) = if j == 0 {
+                let c = pos2(r.center().x, r.top() + 184.);
+                (c, 38., Rect::from_center_size(c + vec2(0., 20.), vec2(SLOT_W - 24., 120.)))
+            } else {
+                let c = pos2(r.left() + SLOT_W * (j as f32 * 2. - 1.) / 6., r.top() + 306.);
+                (c, 16., Rect::from_center_size(c + vec2(0., 14.), vec2(SLOT_W / 3., 62.)))
+            };
+            let resp = drag_param(ui, hit, ("k", i, j), param, setter, true, kn.hint);
+            if resp.double_clicked() {
+                setter.begin_set_parameter(param);
+                setter.set_parameter_normalized(param, crate::knob_norm(kn, kn.def));
+                setter.end_set_parameter(param);
+            }
+            let hot = resp.hovered() || resp.dragged();
+            knob(ui, c, rad, param.unmodulated_normalized_value(), kn.min < 0. && kn.max > 0., hot, dim);
+            let value = fx::text(kn.fmt, set_.k[j]);
+            if j == 0 {
+                text(ui, c + vec2(0., 54.), Align2::CENTER_CENTER, kn.name, 11., ink);
+                text(ui, c + vec2(0., 74.), Align2::CENTER_CENTER, value, 20., if hot { ORANGE } else { ink });
+            } else {
+                text(ui, c + vec2(0., 28.), Align2::CENTER_CENTER, kn.name, 9., ink);
+                text(ui, c + vec2(0., 42.), Align2::CENTER_CENTER, value.replace(' ', " "), 11., if hot { ORANGE } else if dim { FAINT } else { GREY });
+            }
+        }
+
+        // MIX along the bottom.
+        let by = r.bottom() - MIX_H;
+        ui.painter().line_segment([pos2(r.left(), by), pos2(r.right(), by)], Stroke::new(2., if dim { FAINT } else { INK }));
+        let cy = by + MIX_H * 0.5;
+        text(ui, pos2(r.left() + 12., cy), Align2::LEFT_CENTER, "MIX", 11., ink);
+        let track = Rect::from_min_max(pos2(r.left() + 46., cy - 4.), pos2(r.right() - 64., cy + 4.));
+        let resp = drag_param(ui, track.expand2(vec2(6., 10.)), ("mix", i), &sp.mix, setter, false, "Mix: dry ↔ this effect.");
+        if resp.double_clicked() {
+            set(setter, &sp.mix, spec.mix);
+        }
+        let v = sp.mix.unmodulated_normalized_value();
+        ui.painter().rect_filled(track, 0, TRACK);
+        ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(track.left() + v * track.width(), track.bottom())), 0, ink);
+        let hot = resp.hovered() || resp.dragged();
+        ui.painter().rect_filled(Rect::from_center_size(pos2(track.left() + v * track.width(), cy), vec2(9., if hot { 22. } else { 20. })), 0, ink);
+        text(ui, pos2(r.right() - 12., cy), Align2::RIGHT_CENTER, format!("{:.0}%", set_.mix), 14., if hot { ORANGE } else { ink });
+    }
+
+    // While dragging: the name under the pointer.
+    if let (Some(from), Some(pos)) = (st.drag, pointer) {
+        if !ui.input(|i| i.pointer.primary_down()) {
+            st.drag = None;
+        } else if let Some(k) = p.slots[from].kind() {
+            text(ui, pos + vec2(14., -8.), Align2::LEFT_CENTER, SPECS[k].name, 14., ORANGE);
+        }
+    }
+
+    // The open menu, over the rack.
+    let menu_rect = match st.pop {
+        Pop::Add(i) => Some(add_menu(ui, setter, p, st, i)),
+        Pop::Mode(i) => mode_menu(ui, setter, p, st, i),
+        Pop::None => None,
+    };
+    if let Some(mr) = menu_rect {
+        let clicked_out = ui.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|q| !mr.contains(q)));
+        if (clicked_out && !opened) || ui.input(|i| i.key_pressed(Key::Escape)) {
+            st.pop = Pop::None;
+        }
+    }
+}
+
+/// A dashed outline.
+fn dashed_rect(ui: &Ui, r: Rect, color: Color32) {
+    let stroke = Stroke::new(2., color);
+    let dash = |a: Pos2, b: Pos2| {
+        let len = (b - a).length();
+        let dir = (b - a) / len;
+        let mut d = 0.;
+        while d < len {
+            ui.painter().line_segment([a + dir * d, a + dir * (d + 6.).min(len)], stroke);
+            d += 11.;
+        }
+    };
+    let r = r.shrink(1.);
+    dash(r.left_top(), r.right_top());
+    dash(r.right_top(), r.right_bottom());
+    dash(r.left_bottom(), r.right_bottom());
+    dash(r.left_top(), r.left_bottom());
+}
+
+/// The add menu for slot `i`: the four free signature effects, then COIL's own. An effect already in the rack is
+/// grey with its slot. Returns the menu's rect.
+fn add_menu(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, i: usize) -> Rect {
+    let o = ui.max_rect().min;
+    let rack = p.fx_settings();
+    let slot = slot_rect(o, i);
+    let (w, row) = (420., 34.);
+    let h = 34. + 2. * row + 30. + row + 10.;
+    let left = (slot.left() + 20.).min(o.x + MARGIN + CONTENT_W - w);
+    let mr = Rect::from_min_size(pos2(left, slot.top() + 40.), vec2(w, h));
+    ui.painter().rect_filled(mr.translate(vec2(6., 6.)), 0, Color32::from_black_alpha(30));
+    ui.painter().rect_filled(mr, 0, SHEET);
+    ui.painter().rect_stroke(mr, 0, Stroke::new(2., INK), StrokeKind::Inside);
+    // Block clicks through the menu to the slots under it.
+    let _ = ui.interact(mr, ui.id().with("add_menu_bg"), Sense::click());
+    text(ui, mr.min + vec2(14., 18.), Align2::LEFT_CENTER, format!("ADD TO SLOT {}", i + 1), 10., GREY);
+    let cell = |n: usize| -> Rect {
+        let (col, line, extra) = if n < fx::SIGNATURE { (n % 2, n / 2, 0.) } else { ((n - fx::SIGNATURE) % 2, 2, 30.) };
+        Rect::from_min_size(mr.min + vec2(10. + col as f32 * 200., 32. + line as f32 * row + extra), vec2(196., row - 4.))
+    };
+    let sep_y = mr.top() + 32. + 2. * row + 12.;
+    ui.painter().line_segment([pos2(mr.left() + 14., sep_y), pos2(mr.right() - 14., sep_y)], Stroke::new(1.5, TRACK));
+    text(ui, pos2(mr.left() + 14., sep_y + 12.), Align2::LEFT_CENTER, "COIL'S OWN", 9., GREY);
+    for (n, k) in (0..fx::N).enumerate() {
+        let c = cell(n);
+        let used = rack.slot_of(k);
+        let resp = ui.interact(c, ui.id().with(("add_item", k)), Sense::click());
+        let hot = resp.hovered() && used.is_none();
+        if hot {
+            ui.painter().rect_filled(c, 0, INK);
+        }
+        let ink = if used.is_some() { FAINT } else if hot { PAPER } else { INK };
+        let sq = Rect::from_center_size(pos2(c.left() + 14., c.center().y), vec2(12., 12.));
+        ui.painter().rect_stroke(sq, 0, Stroke::new(1.5, ink), StrokeKind::Inside);
+        text(ui, pos2(c.left() + 30., c.center().y), Align2::LEFT_CENTER, SPECS[k].name, 14., ink);
+        if let Some(u) = used {
+            text(ui, pos2(c.right() - 8., c.center().y), Align2::RIGHT_CENTER, format!("IN SLOT {}", u + 1), 9., GREY);
+        }
+        if used.is_none() && resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(SPECS[k].mode_hints[SPECS[k].def_mode]).clicked() {
+            presets::set_slot(setter, &p.slots[i], &fx::SlotSetting { kind: Some(k), s: fx::defaults(k) });
+            st.pop = Pop::None;
+        }
+    }
+    mr
+}
+
+/// Slot `i`'s modes, under its mode chip.
+fn mode_menu(ui: &mut Ui, setter: &ParamSetter, p: &CoilParams, st: &mut Ui_, i: usize) -> Option<Rect> {
+    let o = ui.max_rect().min;
+    let sp = &p.slots[i];
+    let k = sp.kind()?;
+    let spec = &SPECS[k];
+    let cur = sp.setting().s.mode;
+    let slot = slot_rect(o, i);
+    let row = 26.;
+    let mr = Rect::from_min_size(pos2(slot.left() + 12., slot.top() + 64.), vec2((SLOT_W - 24.).max(170.), 8. + spec.modes.len() as f32 * row));
+    ui.painter().rect_filled(mr.translate(vec2(5., 5.)), 0, Color32::from_black_alpha(30));
+    ui.painter().rect_filled(mr, 0, SHEET);
+    ui.painter().rect_stroke(mr, 0, Stroke::new(2., INK), StrokeKind::Inside);
+    let _ = ui.interact(mr, ui.id().with("mode_menu_bg"), Sense::click());
+    for (m, name) in spec.modes.iter().enumerate() {
+        let c = Rect::from_min_size(mr.min + vec2(4., 4. + m as f32 * row), vec2(mr.width() - 8., row - 2.));
+        let resp = ui.interact(c, ui.id().with(("mode_item", i, m)), Sense::click());
+        let sel = m == cur;
+        if sel || resp.hovered() {
+            ui.painter().rect_filled(c, 0, if sel { INK } else { TRACK.gamma_multiply(0.6) });
+        }
+        text(ui, c.left_center() + vec2(8., 0.), Align2::LEFT_CENTER, *name, 12., if sel { PAPER } else { INK });
+        if resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(spec.mode_hints[m]).clicked() {
+            set(setter, &sp.mode, m as i32);
+            st.pop = Pop::None;
+        }
+    }
+    Some(mr)
+}
+
+/// A small picture of what effect `i` does with its knobs (normalized `k`), as in MULTI: no
+/// audio analysis, just the shape the settings make, some of it moving. TAPE and MÖBIUS are
+/// COIL's own.
+fn picture(ui: &Ui, r: Rect, i: usize, k: [f32; 4], _mode: usize, t: f32, ink: Color32) {
+    let pi = std::f32::consts::PI;
+    let painter = ui.painter();
+    let pt = |u: f32, v: f32| pos2(r.left() + u * r.width(), r.bottom() - v.clamp(0., 1.) * r.height());
+    let curve = |f: &dyn Fn(f32) -> f32, n: usize| -> Vec<Pos2> { (0..=n).map(|q| { let u = q as f32 / n as f32; pt(u, f(u)) }).collect() };
+    let line = |pts: Vec<Pos2>, w: f32| { painter.add(Shape::line(pts, Stroke::new(w, ink))); };
+    let filled = |f: &dyn Fn(f32) -> f32, n: usize| {
+        for q in 0..n {
+            let u0 = q as f32 / n as f32;
+            let u1 = (q + 1) as f32 / n as f32;
+            let v = f((u0 + u1) / 2.);
+            painter.rect_filled(Rect::from_min_max(pt(u0, v), pt(u1, 0.)), 0, ink);
+        }
+    };
+    match i {
+        fx::DIODE => {
+            let d = 1. + 7. * k[0];
+            let b = (k[2] - 0.5) * 1.2;
+            line(curve(&|u| { let x = u * 2. - 1.; 0.5 + 0.5 * ((d * x + b).tanh() - b.tanh() * 0.5) / d.tanh().max(0.3) }, 60), 2.);
+        }
+        fx::CHORUS => {
+            for v in 0..3 {
+                let ph = v as f32 * 2.1;
+                let a = 0.12 + 0.3 * k[1];
+                let sp = 0.5 + 4. * k[0];
+                line(curve(&|u| 0.5 + a * (u * 3. * pi + ph + t * sp).sin(), 50), 1.6);
+            }
+        }
+        fx::DELAY => {
+            let gap = 0.08 + 0.3 * k[0];
+            let fb = 0.15 + 0.8 * k[1];
+            let (mut u, mut g) = (0.02, 1.);
+            while u < 0.98 && g > 0.04 {
+                painter.rect_filled(Rect::from_min_max(pt(u, g), pt(u + 0.035, 0.)), 0, ink);
+                u += gap;
+                g *= fb;
+            }
+        }
+        fx::REVERB => {
+            let pre = 0.02 + 0.15 * k[1];
+            let len = 0.6 + 6. * (1. - k[0]);
+            filled(&|u| if u < pre { 0. } else { let e = (u - pre) / 0.04; e.min(1.) * 0.9 * (-(u - pre) * len).exp() * (0.85 + 0.15 * (u * 90.).sin()) }, 56);
+        }
+        fx::TAPE => {
+            // A wave whose speed wobbles: WOW slowly, FLUTTER fast.
+            let wow = k[0];
+            let flutter = k[1];
+            line(curve(&|u| 0.5 + 0.38 * (u * 6. * pi + wow * 2.5 * (u * 1.3 * pi + t * 0.7).sin() + flutter * 0.6 * (u * 30. * pi + t * 6.).sin()).sin(), 120), 2.);
+        }
+        _ => {
+            // MÖBIUS: two mirrored waves that cross and flip each pass.
+            let depth = 0.1 + 0.3 * k[1];
+            let ph = t * (0.5 + 3. * k[0]);
+            for s in [1f32, -1.] {
+                line(curve(&|u| 0.5 + s * depth * (u * 7. * pi + ph).sin() * (u * pi + ph * 0.3).cos(), 90), 1.8);
+            }
+        }
+    }
+}
+
 /// The strands: harmonic n as a wave across the width, with as many waves as its place
 /// (n, or n^e when stretched), turned by its twist offset, as thick and tall as it is loud and
 /// flipped when Möbius makes it negative. Harmonics the series leaves out are dotted. Live while
 /// notes play; at rest, a pale preview of the faders.
-fn draw_strands(ui: &Ui, area: Rect, p: &CoilParams, st: &mut Ui_, snap: &Snapshot) {
+fn draw_strands(ui: &Ui, area: Rect, p: &CoilParams, st: &mut Ui_, snap: &Snapshot, chain: Option<String>) {
     let painter = ui.painter_at(area.expand(4.));
     let playing = snap.voices > 0 && snap.level > 0.0005;
     let settings = p.settings();
@@ -498,7 +1048,7 @@ fn draw_strands(ui: &Ui, area: Rect, p: &CoilParams, st: &mut Ui_, snap: &Snapsh
     } else {
         format!("TWIST {:.0} · σ {:.2}{series} · PLAY A NOTE", tau, sigma)
     };
-    text(ui, pos2(area.max.x, area.max.y + 14.), Align2::RIGHT_CENTER, status, 10., GREY);
+    text(ui, pos2(area.max.x, area.max.y + 14.), Align2::RIGHT_CENTER, chain.unwrap_or(status), 10., GREY);
     text(ui, pos2(area.min.x - 6., area.max.y + 14.), Align2::LEFT_CENTER,
         env!("CARGO_PKG_VERSION"), 10., FAINT);
 }

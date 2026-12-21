@@ -27,9 +27,26 @@ Every note is a sum of harmonics. Harmonic *n* has the level *n*^−σ and its p
 The window shows harmonics 1–16 as strands across the width, each as thick as it is loud,
 sliding as it twists.
 
-32 factory presets, including the five DIRICHLET ear-test sounds. **SAVE** stores the faders as
+43 factory presets, 9 of them with effects. **SAVE** stores the faders as
 your own preset in `~/Library/Audio/Presets/SpaceKidLabs/COIL`
 (`%APPDATA%\Audio\Presets\SpaceKidLabs\COIL` on Windows).
+
+## Effects
+
+**SOUND | EFFECTS** in the header switches pages. EFFECTS is a rack of five slots under the
+strands, empty by default. Click an empty slot to add any of six effects: the four free SpaceKidLabs
+signature effects (DIODE, CHORUS, DELAY, REVERB) and COIL's own TAPE and MÖBIUS. Each effect sits in one slot at most. A slot has a mode menu, a picture, a big knob,
+three small ones and MIX; the square switches it off, × takes it out, and dragging its grip onto
+another slot swaps the two. The slots play left to right.
+
+The signature effects' engines are in engines/ (see ENGINES-FROM.txt). Presets save the rack. Switching presets brings each
+preset's rack; RANDOM rolls a random rack of up to three effects. **LOCK EFFECTS**
+(the padlock under the strands, on both pages) keeps the rack through both; it is saved with the
+session, not in presets.
+Dev: `COIL_FX=1` (five effects) or `COIL_FX=2` (two) opens coil-demo on the rack; `COIL_POP=1`
+with it opens the add menu.
+
+![Effects page](docs/effects.png)
 
 ## Build
 

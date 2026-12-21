@@ -4,6 +4,7 @@
 //! Writes NN Name.wav (16-bit stereo, 48 kHz, peak −1 dBFS).
 
 use coil::engine::Engine;
+use coil::fx::{Chain, Clock};
 use coil::limit;
 use coil::presets::{settings, Preset, FACTORY};
 use coil::{SeriesChoice, Voicing};
@@ -14,52 +15,64 @@ const BEAT: f32 = 0.6; // 100 BPM
 #[derive(Clone, Copy)]
 enum Role { Keys, Pad, Pluck, Bass, Lead, Drone, Wheel }
 
-/// New candidates (2026-12-14), not in the plugin yet.
+/// New candidates (2026-12-20, release round), not in the plugin yet. Effects only from the
+/// free set COIL carries (DIODE, CHORUS, DELAY, REVERB) plus TAPE and MÖBIUS.
 fn candidates() -> Vec<(Preset, Role)> {
-    let b = FACTORY[0];
-    let base = Preset { output: -3.0, ..b };
+    use coil::fx::{rack, slot, CHORUS, DELAY, DIODE, MOBIUS, REVERB, TAPE};
+    let base = Preset { output: -3.0, ..FACTORY[0] };
+    let f = factory;
     vec![
-        (Preset { name: "Sub Coil", twist_env: 60.0, twist_decay: 0.15, bright: 0.35, bright_env: 0.3, bright_decay: 0.3,
-            attack: 0.002, decay: 0.4, sustain: 0.7, release: 0.12, voicing: Voicing::Mono, glide: 0.03,
-            spread: 0.0, cutoff: 1800.0, reso: 0.25, output: 4.0, ..base }, Role::Bass),
-        (Preset { name: "Squeezed Bass", stretch: -0.6, twist_env: 90.0, twist_decay: 0.2, bright: 0.55, bright_env: 0.4,
-            bright_decay: 0.4, attack: 0.002, decay: 0.5, sustain: 0.5, release: 0.15, voicing: Voicing::Mono,
-            spread: 0.1, cutoff: 5000.0, output: 2.0, ..base }, Role::Bass),
-        (Preset { name: "Hollow Bass", series: SeriesChoice::NoThirds, twist_env: 40.0, twist_decay: 0.3, bright: 0.6,
-            attack: 0.003, decay: 0.6, sustain: 0.8, release: 0.15, voicing: Voicing::Legato, glide: 0.06,
-            spread: 0.0, cutoff: 1200.0, reso: 0.35, output: 3.0, ..base }, Role::Bass),
-        (Preset { name: "Mobius Bells", series: SeriesChoice::Mobius, stretch: 0.6, twist_env: 35.0, twist_decay: 0.3,
-            bright: 0.72, bright_env: 0.4, bright_decay: 1.0, attack: 0.001, decay: 3.5, sustain: 0.0, release: 2.5,
-            spread: 0.9, output: -6.0, ..base }, Role::Pluck),
-        (Preset { name: "Music Box", stretch: 0.35, spin: 2.5, twist_env: 20.0, twist_decay: 0.1, bright: 0.88,
-            bright_env: -0.3, bright_decay: 0.5, attack: 0.001, decay: 1.2, sustain: 0.0, release: 1.0,
-            spread: 0.7, cutoff: 12_000.0, output: -8.0, ..base }, Role::Pluck),
-        (Preset { name: "Gong", stretch: 0.95, spin: 0.8, twist_env: 60.0, twist_decay: 1.5, bright: 0.65, bright_env: 0.5,
-            bright_decay: 3.0, attack: 0.002, decay: 6.0, sustain: 0.0, release: 5.0, spread: 1.0, output: -7.0, ..base }, Role::Drone),
-        (Preset { name: "Chirp Rain", twist_env: 200.0, twist_decay: 0.05, bright: 0.85, bright_vel: 0.5,
-            attack: 0.001, decay: 0.35, sustain: 0.0, release: 0.3, spread: 1.0, output: -4.0, ..base }, Role::Pluck),
-        (Preset { name: "Metal Keys", stretch: -0.4, twist_env: 0.0, twist_vel: 60.0, twist_decay: 0.25, bright: 0.58,
-            bright_env: 0.4, bright_vel: 0.4, bright_decay: 0.8, attack: 0.002, decay: 2.0, sustain: 0.15, release: 0.6,
-            spread: 0.5, output: -6.0, ..base }, Role::Keys),
-        (Preset { name: "Spin Organ", series: SeriesChoice::NoThirds, spin: 0.3, twist: 10.0, twist_env: 0.0, bright: 0.55,
-            bright_vel: 0.0, attack: 0.01, decay: 1.0, sustain: 1.0, release: 0.15, spread: 0.6, cutoff: 8000.0,
-            output: -6.0, ..base }, Role::Keys),
-        (Preset { name: "Vowel Choir", ripple: 0.75, ripple_density: 7.0, ripple_rate: 0.08, spin: 0.25, twist: 20.0,
-            twist_env: 0.0, lfo_rate: 0.12, lfo_depth: 20.0, bright: 0.75, attack: 1.2, decay: 2.0, sustain: 1.0,
-            release: 2.5, spread: 0.9, cutoff: 7000.0, output: -9.0, ..base }, Role::Pad),
-        (Preset { name: "Twisted Strings", spin: 0.25, twist: 35.0, twist_env: 0.0, lfo_rate: 0.25, lfo_depth: 35.0,
-            ripple: 0.3, ripple_density: 12.0, ripple_rate: 0.1, bright: 0.68, attack: 0.6, decay: 1.5, sustain: 1.0,
-            release: 1.8, spread: 1.0, cutoff: 9000.0, output: -5.0, ..base }, Role::Pad),
-        (Preset { name: "Wide Swell", twist_env: -80.0, twist_decay: 3.0, bright: 0.7, bright_env: -0.4, bright_decay: 3.0,
-            attack: 2.0, decay: 2.0, sustain: 1.0, release: 3.0, spread: 1.0, cutoff: 10_000.0, output: -4.0, ..base }, Role::Pad),
-        (Preset { name: "Rubber Lead", twist: 20.0, twist_env: 30.0, twist_decay: 0.2, lfo_rate: 5.5, lfo_depth: 15.0,
-            ripple: 0.4, ripple_density: 4.0, ripple_rate: 0.0, bright: 0.74, attack: 0.01, decay: 0.6, sustain: 0.85,
-            release: 0.25, voicing: Voicing::Legato, glide: 0.09, spread: 0.3, cutoff: 9000.0, reso: 0.2,
-            output: 0.0, ..base }, Role::Lead),
-        (Preset { name: "Stretch Lead", stretch: 0.3, spin: -1.0, twist_env: 50.0, twist_decay: 0.3, bright: 0.78,
-            attack: 0.01, decay: 0.8, sustain: 0.75, release: 0.3, voicing: Voicing::Mono, glide: 0.04,
-            spread: 0.4, cutoff: 11_000.0, output: -1.0, ..base }, Role::Lead),
+        // Pure synth: gaps in the library (brass, kalimba, harp, squelch bass, glass pad).
+        (Preset { name: "Coil Brass", twist: 10.0, twist_env: 70.0, twist_decay: 0.25, bright: 0.62, bright_env: 0.55,
+            bright_decay: 0.35, bright_vel: 0.5, attack: 0.04, decay: 0.5, sustain: 0.8, release: 0.25, spread: 0.5,
+            cutoff: 9_000.0, ..base }, Role::Keys),
+        (Preset { name: "Kalimba", series: SeriesChoice::NoThirds, stretch: 0.18, twist_env: 25.0, twist_decay: 0.08,
+            bright: 0.55, bright_env: 0.4, bright_decay: 0.15, attack: 0.001, decay: 0.9, sustain: 0.0, release: 0.6,
+            spread: 0.3, ..base }, Role::Pluck),
+        (Preset { name: "Coil Harp", twist_env: 30.0, twist_decay: 0.1, bright: 0.8, bright_env: 0.3, bright_decay: 0.4,
+            bright_vel: 0.4, attack: 0.002, decay: 1.6, sustain: 0.0, release: 1.4, spread: 0.7, cutoff: 12_000.0,
+            fx: rack(&[slot(REVERB, 0, [1.6, 15., 7_000., 0.], 20.)]), ..base }, Role::Pluck),
+        (Preset { name: "Squelch Bass", twist_env: 120.0, twist_decay: 0.12, bright: 0.7, bright_env: 0.5, bright_decay: 0.15,
+            attack: 0.002, decay: 0.3, sustain: 0.5, release: 0.08, voicing: Voicing::Mono, glide: 0.05, spread: 0.0,
+            cutoff: 1_100.0, reso: 0.6, output: 2.0, ..base }, Role::Bass),
+        (Preset { name: "Glass Pad", attack: 0.9, release: 3.0, sustain: 1.0, lfo_rate: 0.12, lfo_depth: 25.0,
+            fx: rack(&[slot(REVERB, 1, [4.5, 40., 8_000., 0.], 30.)]), ..f("Glass Unwind") }, Role::Pad),
+        // Factory sounds with the free effects (no factory preset uses REVERB yet).
+        (Preset { name: "Hall Keys", fx: rack(&[
+            slot(CHORUS, 0, [0.42, 40., 45., 20.], 25.),
+            slot(REVERB, 1, [2.6, 20., 6_500., 0.], 22.)]), ..f("Coil Keys") }, Role::Keys),
+        (Preset { name: "Bloom Pad", fx: rack(&[slot(REVERB, 5, [8.0, 60., 7_000., 0.], 38.)]), ..f("Slow Twist") }, Role::Pad),
+        (Preset { name: "Spring Bells", fx: rack(&[slot(REVERB, 3, [2.2, 10., 6_000., 15.], 30.)]), ..f("Glass Unwind") }, Role::Pluck),
+        (Preset { name: "Fuzz Lead", fx: rack(&[
+            slot(DIODE, 2, [20., 47., 10., 30.], 100.),
+            slot(DELAY, 0, [6., 35., 4_000., 60.], 22.)]), ..f("Stretch Lead") }, Role::Lead),
+        (Preset { name: "BBD Arp", fx: rack(&[slot(DELAY, 1, [6., 55., 2_500., 80.], 35.)]), ..f("Chirp Pluck") }, Role::Pluck),
+        (Preset { name: "Bounce Box", fx: rack(&[
+            slot(DELAY, 4, [8., 50., 9_000., 70.], 30.),
+            slot(REVERB, 0, [1.2, 10., 8_000., 0.], 15.)]), ..f("Music Box") }, Role::Pluck),
+        (Preset { name: "Reverse Swell", fx: rack(&[
+            slot(DELAY, 3, [9., 40., 8_000., 80.], 35.),
+            slot(REVERB, 1, [5.0, 30., 7_000., 0.], 28.)]), ..f("Wide Swell") }, Role::Pad),
+        (Preset { name: "Dub Chords", twist_env: 50.0, twist_decay: 0.15, decay: 0.25, sustain: 0.0, release: 0.15, fx: rack(&[
+            slot(DELAY, 2, [9., 60., 2_200., 70.], 35.),
+            slot(REVERB, 4, [2.0, 10., 5_000., 10.], 18.)]), ..f("Coil Keys") }, Role::Keys),
+        (Preset { name: "Hot Organ", fx: rack(&[
+            slot(DIODE, 1, [10., 22., 0., 20.], 100.),
+            slot(CHORUS, 1, [5.5, 45., 80., 40.], 50.)]), ..f("Spin Organ") }, Role::Keys),
+        (Preset { name: "Chorus Strings", fx: rack(&[
+            slot(CHORUS, 0, [0.35, 70., 90., 30.], 45.),
+            slot(REVERB, 1, [3.0, 30., 6_500., 0.], 20.)]), ..f("Twisted Strings") }, Role::Pad),
+        (Preset { name: "Moving Drone", fx: rack(&[
+            slot(TAPE, 0, [60., 25., 8_000., 15.], 100.),
+            slot(REVERB, 6, [12.0, 80., 6_000., 0.], 40.)]), ..f("Deep Drone") }, Role::Drone),
+        (Preset { name: "Mobius Keys", fx: rack(&[
+            slot(MOBIUS, 0, [0.25, 70., 50., 100.], 60.),
+            slot(DELAY, 0, [8., 30., 5_000., 70.], 18.)]), ..f("Coil Keys") }, Role::Keys),
     ]
+}
+
+fn factory(name: &str) -> Preset {
+    *FACTORY.iter().find(|p| p.name == name).expect("factory preset")
 }
 
 fn role_of(p: &Preset) -> Role {
@@ -73,7 +86,9 @@ fn role_of(p: &Preset) -> Role {
         "Music Box" => Role::Pluck,
         "Spin Organ" => Role::Keys,
         "Vowel Choir" | "Twisted Strings" | "Wide Swell" => Role::Pad,
-        "Deep Drone" => Role::Drone,
+        "Deep Drone" | "Worn Drone" => Role::Drone,
+        "Driven Sub" => Role::Bass,
+        "Mobius Pad" | "Space Choir" => Role::Pad,
         "Wheel Smear" => Role::Wheel,
         _ => Role::Keys,
     }
@@ -139,7 +154,7 @@ fn phrase(role: Role) -> Vec<(f32, f32, u8, f32)> {
 fn render(p: &Preset, role: Role, out: &str) {
     let notes = phrase(role);
     let secs = 16.0 * BEAT;
-    let tail = (p.release + 1.0).min(4.0);
+    let tail = (p.release + 1.0).min(4.0) + if p.fx.slots.iter().any(|s| matches!(s.kind, Some(coil::fx::DELAY | coil::fx::REVERB))) { 2.5 } else { 0.0 };
     let n = ((secs + tail) * SR) as usize;
     let mut ev: Vec<(usize, u8, f32)> = Vec::new();
     for &(t, l, note, vel) in &notes {
@@ -150,6 +165,9 @@ fn render(p: &Preset, role: Role, out: &str) {
     let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
     let mut e = Engine::new(SR, None);
     e.set(settings(p, false));
+    let mut fx = Chain::new(SR);
+    let fxs = p.fx;
+    fx.settle(&fxs, &Clock { tempo: 100.0, beat: None });
     let g = 10f32.powf(p.output / 20.0);
     let mut i = 0;
     for s in (0..n).step_by(64) {
@@ -164,9 +182,15 @@ fn render(p: &Preset, role: Role, out: &str) {
         }
         let end = (s + 64).min(n);
         e.render(&mut l[s..end], &mut r[s..end]);
+        // OUTPUT before the rack, the limiter after (as in the plugin).
         for k in s..end {
-            l[k] = limit(l[k] * g);
-            r[k] = limit(r[k] * g);
+            l[k] *= g;
+            r[k] *= g;
+        }
+        fx.process(&mut l[s..end], &mut r[s..end], &fxs, &Clock { tempo: 60.0 / BEAT, beat: None });
+        for k in s..end {
+            l[k] = limit(l[k]);
+            r[k] = limit(r[k]);
         }
     }
     let peak = l.iter().chain(&r).fold(0f32, |m, v| m.max(v.abs())).max(1e-6);

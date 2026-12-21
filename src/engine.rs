@@ -34,7 +34,30 @@ const STEAL_FADE: f32 = 0.004;
 /// Level of one voice at full velocity, before Output.
 const VOICE_GAIN: f32 = 0.22;
 const BEND_RANGE: f32 = 2.0;
-const SINE_SIZE: usize = 4096;
+/// Harmonics computed side by side (SIMD lanes).
+const LANES: usize = 8;
+
+/// Control steps between phasor re-syncs (~10 ms at 48 kHz).
+const SYNC_STEPS: u32 = 32;
+
+/// sin and cos of 2π·t (a step's rotation, wrapped to ±½ cycle), to ~1e-7: a polynomial for the half
+/// angle, then doubled. Cheap and SIMD-friendly.
+#[inline(always)]
+fn rotation(t: f32) -> (f32, f32) {
+    let x = std::f32::consts::PI * (t - t.round());
+    let x2 = x * x;
+    let s = x * (1.0 + x2 * (-1.0 / 6.0 + x2 * (1.0 / 120.0 + x2 * (-1.0 / 5040.0 + x2 * (1.0 / 362_880.0 - x2 / 39_916_800.0)))));
+    let c = 1.0 + x2 * (-0.5 + x2 * (1.0 / 24.0 + x2 * (-1.0 / 720.0 + x2 * (1.0 / 40_320.0 + x2 * (-1.0 / 3_628_800.0 + x2 / 479_001_600.0)))));
+    (2.0 * s * c, 1.0 - 2.0 * s * s)
+}
+
+/// sin and cos of 2π·t, accurate to ~1e-7 (once per harmonic per step, so no drift builds up).
+#[inline]
+fn sin_cos_turns(t: f32) -> (f32, f32) {
+    let x = (t as f64 - (t as f64).round()) * std::f64::consts::TAU;
+    let (s, c) = x.sin_cos();
+    (s as f32, c as f32)
+}
 
 /// Which harmonics exist (coil#7): all, every third one gone, or only the square-free ones
 /// signed by the Möbius function μ(n).
@@ -199,6 +222,10 @@ struct Voice {
     /// Running phase of each harmonic in cycles, and its level now.
     q: [f32; HARMONICS],
     gain: [f32; HARMONICS],
+    /// Each harmonic as a running phasor (sin, cos of 2π·q), re-synced from q every SYNC_STEPS.
+    ps: [f32; HARMONICS],
+    pc: [f32; HARMONICS],
+    sync: u32,
     count: usize,
     fade: u32,
     pending: Option<Pending>,
@@ -226,6 +253,9 @@ impl Default for Voice {
             fresh: true,
             q: [0.0; HARMONICS],
             gain: [0.0; HARMONICS],
+            ps: [0.0; HARMONICS],
+            pc: [1.0; HARMONICS],
+            sync: 0,
             count: 0,
             fade: 0,
             pending: None,
@@ -278,7 +308,6 @@ pub struct Engine {
     settings: Settings,
     pub tuning: Option<MtsClient>,
     clock: u64,
-    sine: Vec<f32>,
     ln: [f32; HARMONICS],
     pan_l: [f32; HARMONICS],
     pan_r: [f32; HARMONICS],
@@ -297,7 +326,6 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(sr: f32, tuning: Option<MtsClient>) -> Self {
-        let sine = (0..=SINE_SIZE).map(|i| (TAU * i as f32 / SINE_SIZE as f32).sin()).collect();
         let mut ln = [0.0; HARMONICS];
         for (n, l) in ln.iter_mut().enumerate() {
             *l = ((n + 1) as f32).ln();
@@ -308,7 +336,6 @@ impl Engine {
             settings: Settings::default(),
             tuning,
             clock: 0,
-            sine,
             ln,
             pan_l: [0.0; HARMONICS],
             pan_r: [0.0; HARMONICS],
@@ -614,7 +641,11 @@ impl Engine {
             let hz = 440.0 * 2f32.powf((v.pitch + bend - 69.0) / 12.0);
             let top = FADE_HI * sr;
             // Harmonics up to the top: n^e · hz < top.
-            let count = ((top / hz.max(1.0)).powf(1.0 / exponent) as usize).clamp(1, HARMONICS);
+            let mut count = ((top / hz.max(1.0)).powf(1.0 / exponent) as usize).clamp(1, HARMONICS);
+            // n^-σ only falls with n: harmonics under −100 dB (dark settings) are left out.
+            if let Some(quiet) = (1..count).find(|&k| sigma1 * ln[k] > 11.5) {
+                count = quiet;
+            }
             // Levels at the end of this step: sign(n) · n^-σ · ripple(n), scaled so the sum of
             // squares is 1 (the same loudness in any series, at any ripple).
             let mut target = [0.0f32; HARMONICS];
@@ -646,6 +677,7 @@ impl Engine {
                 v.fresh = false;
             }
             // Harmonics that just went over the top fade out over this step.
+            let old_count = v.count;
             let ramp_to = count.max(v.count);
             v.count = count;
             let mut dgain = [0.0f32; HARMONICS];
@@ -659,25 +691,55 @@ impl Engine {
             let amp_to = v.amp;
             let amp_from = if fresh { 0.0 } else { amp_from };
             let vel_gain = VOICE_GAIN * (0.25 + 0.75 * v.velocity);
-            let sine = &self.sine;
             let (pl, pr) = (&self.pan_l, &self.pan_r);
+            // Each harmonic is a rotating phasor (exact at the start of every step, from its
+            // phase q), in lanes of LANES so the loop runs on SIMD. Padding lanes have no gain.
+            let lanes = ramp_to.div_ceil(LANES) * LANES;
+            let resync = v.sync == 0 || fresh;
+            v.sync = if resync { SYNC_STEPS } else { v.sync - 1 };
+            for k in 0..ramp_to {
+                // In sync with q now; harmonics that just came in start from their phase too.
+                if resync || k >= old_count {
+                    (v.ps[k], v.pc[k]) = sin_cos_turns(v.q[k]);
+                }
+            }
+            let mut rs = [0.0f32; HARMONICS];
+            let mut rc = [1.0f32; HARMONICS];
+            for k in 0..lanes {
+                (rs[k], rc[k]) = rotation(inc[k]);
+            }
+            let (sn, cs) = (v.ps, v.pc);
+            let g = v.gain;
+            let dg = dgain;
+            for k in 0..ramp_to {
+                v.q[k] = (v.q[k] + inc[k] * nf).rem_euclid(1.0);
+                v.gain[k] += dgain[k] * nf;
+            }
+            // Group by group: each group of LANES harmonics stays in registers for the whole step.
+            let mut acc_l = [[0.0f32; LANES]; STEP];
+            let mut acc_r = [[0.0f32; LANES]; STEP];
+            for c in (0..lanes).step_by(LANES) {
+                let lane = |a: &[f32; HARMONICS]| -> [f32; LANES] { a[c..c + LANES].try_into().unwrap() };
+                let (mut s0, mut c0, r_s, r_c, mut gg, d) = (lane(&sn), lane(&cs), lane(&rs), lane(&rc), lane(&g), lane(&dg));
+                let (pl8, pr8): ([f32; LANES], [f32; LANES]) = (pl[c..c + LANES].try_into().unwrap(), pr[c..c + LANES].try_into().unwrap());
+                for (al, ar) in acc_l[..n].iter_mut().zip(acc_r[..n].iter_mut()) {
+                    for j in 0..LANES {
+                        let s1 = s0[j] * r_c[j] + c0[j] * r_s[j];
+                        c0[j] = c0[j] * r_c[j] - s0[j] * r_s[j];
+                        s0[j] = s1;
+                        gg[j] += d[j];
+                        let o = s1 * gg[j];
+                        al[j] += o * pl8[j];
+                        ar[j] += o * pr8[j];
+                    }
+                }
+                v.ps[c..c + LANES].copy_from_slice(&s0);
+                v.pc[c..c + LANES].copy_from_slice(&c0);
+            }
             let mut peak = 0.0f32;
             for i in 0..n {
-                let mut l = 0.0f32;
-                let mut r = 0.0f32;
-                for k in 0..ramp_to {
-                    let mut q = v.q[k] + inc[k];
-                    q -= q.floor();
-                    v.q[k] = q;
-                    let g = v.gain[k] + dgain[k];
-                    v.gain[k] = g;
-                    let x = q * SINE_SIZE as f32;
-                    let j = (x as usize).min(SINE_SIZE - 1);
-                    let fr = x - j as f32;
-                    let o = (sine[j] + (sine[j + 1] - sine[j]) * fr) * g;
-                    l += o * pl[k];
-                    r += o * pr[k];
-                }
+                let mut l: f32 = acc_l[i].iter().sum();
+                let mut r: f32 = acc_r[i].iter().sum();
                 let mut gain = vel_gain * (amp_from + (amp_to - amp_from) * (i as f32 + 1.0) / nf);
                 if v.pending.is_some() {
                     gain *= v.fade as f32 / fade_len;

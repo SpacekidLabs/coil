@@ -2,12 +2,16 @@
 //! on a dense piano part, on 8-note chords and on a single line.
 //! Usage: cargo run --release --example levels -- NOTES.txt
 use coil::engine::Engine;
+use coil::fx::{Chain, Clock};
 use coil::presets::{settings, Preset, FACTORY};
 const SR: f32 = 48_000.0;
 
 fn run(p: &Preset, notes: &[(f32, f32, u8, f32)], secs: f32) -> (f32, f32) {
     let mut e = Engine::new(SR, None);
     e.set(settings(p, false));
+    let mut fx = Chain::new(SR);
+    let fxs = p.fx;
+    fx.settle(&fxs, &Clock { tempo: 100.0, beat: None });
     let n = (SR * secs) as usize;
     let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
     let mut ev: Vec<(usize, u8, f32)> = Vec::new();
@@ -26,10 +30,16 @@ fn run(p: &Preset, notes: &[(f32, f32, u8, f32)], secs: f32) -> (f32, f32) {
         }
         let end = (s + 64).min(n);
         e.render(&mut l[s..end], &mut r[s..end]);
+        let g = 10f32.powf(p.output / 20.0);
+        for k in s..end {
+            l[k] *= g;
+            r[k] *= g;
+        }
+        fx.process(&mut l[s..end], &mut r[s..end], &fxs, &Clock { tempo: 100.0, beat: None });
     }
-    let g = 10f32.powf(p.output / 20.0);
-    let peak = l.iter().chain(&r).fold(0f32, |m, x| m.max(x.abs())) * g;
-    let rms = ((l.iter().chain(&r).map(|x| x * x).sum::<f32>()) / (2 * n) as f32).sqrt() * g;
+    // OUTPUT is applied before the rack (as in the plugin since 0.0.11).
+    let peak = l.iter().chain(&r).fold(0f32, |m, x| m.max(x.abs()));
+    let rms = ((l.iter().chain(&r).map(|x| x * x).sum::<f32>()) / (2 * n) as f32).sqrt();
     (peak, rms)
 }
 
@@ -51,7 +61,9 @@ fn main() {
     let line = [(0.0, 0.45, 45, 0.7), (0.5, 0.45, 52, 0.5), (1.0, 0.45, 57, 0.9), (1.5, 0.9, 60, 0.8),
         (2.5, 0.45, 55, 0.6), (3.0, 1.2, 48, 1.0)];
     println!("{:<16} {:>6}  {:>10} {:>10} {:>10}  {:>9}", "preset", "out", "song pk", "chords pk", "line pk", "line rms");
-    for p in FACTORY.iter() {
+    // ONLY="A,B": just these presets.
+    let only = std::env::var("ONLY").ok();
+    for p in FACTORY.iter().filter(|p| only.as_ref().is_none_or(|o| o.split(',').any(|n| n == p.name))) {
         let (sp, _) = run(p, &song, 180.0);
         let (cp, _) = run(p, &chords, 11.0);
         let (lp, lr) = run(p, &line.map(|(a, b, c, d)| (a as f32, b as f32, c, d as f32)), 5.0);

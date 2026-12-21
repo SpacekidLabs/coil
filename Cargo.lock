@@ -549,10 +549,14 @@ dependencies = [
 
 [[package]]
 name = "coil"
-version = "0.0.6"
+version = "0.1.0"
 dependencies = [
  "cc",
  "clap-wrapper",
+ "eng-chorus",
+ "eng-delay",
+ "eng-diode",
+ "eng-reverb",
  "nih_plug",
  "nih_plug_egui",
  "serde_json",
@@ -880,6 +884,22 @@ checksum = "9e4cadcff7a5353ba72b7fea76bf2122b5ebdbc68e8155aa56dfdea90083fe1b"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "eng-chorus"
+version = "0.0.1"
+
+[[package]]
+name = "eng-delay"
+version = "0.0.1"
+
+[[package]]
+name = "eng-diode"
+version = "0.0.1"
+
+[[package]]
+name = "eng-reverb"
+version = "0.0.1"
 
 [[package]]
 name = "epaint"

@@ -48,9 +48,9 @@ jobs:
       - name: Build the VST3 and CLAP
         run: |
           cargo build --release --locked --lib
-          mkdir -p dist/COIL.vst3/Contents/x86_64-win
-          cp target/release/coil.dll dist/COIL.vst3/Contents/x86_64-win/COIL.vst3
-          cp target/release/coil.dll dist/COIL.clap
+          mkdir -p "dist/COIL.vst3/Contents/x86_64-win"
+          cp target/release/coil.dll "dist/COIL.vst3/Contents/x86_64-win/COIL.vst3"
+          cp target/release/coil.dll "dist/COIL.clap"
 
       - name: Run pluginval on the VST3
         continue-on-error: true
@@ -58,7 +58,7 @@ jobs:
           set -o pipefail
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/pluginval.zip" \
             "https://github.com/Tracktion/pluginval/releases/download/$PLUGINVAL_VERSION/pluginval_Windows.zip"
-          unzip -q -o "$RUNNER_TEMP/pluginval.zip" -d "$RUNNER_TEMP/pluginval"
+          7z x -y -o"$RUNNER_TEMP/pluginval" "$RUNNER_TEMP/pluginval.zip" > /dev/null  # windows-latest has no unzip
           "$RUNNER_TEMP/pluginval/pluginval.exe" \
             --strictness-level 5 --skip-gui-tests --validate-in-process --timeout-ms 300000 \
             --validate "$(cygpath -w "$PWD/dist/COIL.vst3")" 2>&1 | tee "$RUNNER_TEMP/pluginval.log" || {
@@ -71,14 +71,27 @@ jobs:
           VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           NAME="COIL-$VERSION-windows-x64"
           mkdir -p "target/zip/$NAME"
-          cp -R dist/COIL.vst3 dist/COIL.clap "target/zip/$NAME/"
+          cp -R "dist/COIL.vst3" "dist/COIL.clap" "target/zip/$NAME/"
           cat > "target/zip/$NAME/INSTALL.txt" <<'EOF'
           COIL for Windows (64-bit) - SpaceKidLabs
 
-          Copy the plugin you want into your plug-in folder, then rescan plug-ins in your DAW:
+          1. Copy the plugin into the standard plug-in folder (create the folder if it isn't there):
 
             COIL.vst3  ->  C:\Program Files\Common Files\VST3\
             COIL.clap  ->  C:\Program Files\Common Files\CLAP\
+
+          Use these folders, not one of your own: DAWs look in them by default.
+          Most DAWs want the .vst3. Ableton Live doesn't load .clap at all.
+
+          2. Open your DAW and rescan plug-ins. It shows up under SpaceKidLabs.
+
+            Ableton Live: Settings > Plug-Ins > turn on "Use VST3 Plug-in System Folders", then Rescan
+            FL Studio:    Options > Manage plugins > Find installed plugins
+            Reaper:       Options > Preferences > Plug-ins > VST (or CLAP) > Re-scan
+            Cubase:       Studio > VST Plug-in Manager > Rescan All
+
+          Still missing? Check the .vst3 sits straight in the VST3 folder, not inside another
+          folder from the zip, then rescan again.
 
           The plugins are not code-signed. If Windows blocks the zip, right-click it,
           choose Properties, tick "Unblock" and press OK before unzipping.

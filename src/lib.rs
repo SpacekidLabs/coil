@@ -7,6 +7,7 @@ use std::sync::{Arc, RwLock};
 
 mod editor;
 pub mod engine;
+pub mod fx;
 pub mod presets;
 pub mod tuning;
 mod update_check;
@@ -99,10 +100,133 @@ pub struct CoilParams {
     pub output: FloatParam,
     #[id = "mts"]
     pub mts_esp: BoolParam,
+    // ── EFFECTS rack (fx.rs): five slots, each empty or holding one effect ──
+    #[nested(array, group = "Slot")]
+    pub slots: [SlotParams; fx::SLOTS],
+    /// LOCK EFFECTS: switching presets and RANDOM keep the rack. Kept with the session, not in
+    /// presets.
+    #[id = "fxlock"]
+    pub fx_lock: BoolParam,
     #[persist = "preset"]
     pub preset: Arc<RwLock<String>>,
     #[persist = "editor-state"]
     pub editor_state: Arc<EguiState>,
+}
+
+/// One slot of the rack. The knobs are 0..1 here: what they mean depends on the effect in the
+/// slot (fx::SPECS), which the host's value text follows.
+#[derive(Params)]
+pub struct SlotParams {
+    /// 0 = empty, 1..=12 = fx::SPECS[n − 1].
+    #[id = "fx"]
+    pub fx: IntParam,
+    #[id = "on"]
+    pub on: BoolParam,
+    #[id = "mode"]
+    pub mode: IntParam,
+    #[id = "k1"]
+    pub k1: FloatParam,
+    #[id = "k2"]
+    pub k2: FloatParam,
+    #[id = "k3"]
+    pub k3: FloatParam,
+    #[id = "k4"]
+    pub k4: FloatParam,
+    #[id = "mix"]
+    pub mix: FloatParam,
+}
+
+/// A knob's 0..1 ↔ plain value, as in MULTI.
+pub fn range(k: &fx::Knob) -> FloatRange {
+    if k.skew == 0. {
+        FloatRange::Linear { min: k.min, max: k.max }
+    } else {
+        FloatRange::Skewed { min: k.min, max: k.max, factor: FloatRange::skew_factor(k.skew) }
+    }
+}
+
+/// A knob's plain value as the slot's 0..1, rounded to the knob's step.
+pub fn knob_norm(k: &fx::Knob, plain: f32) -> f32 {
+    range(k).normalize(plain.clamp(k.min, k.max))
+}
+
+/// A slot knob's 0..1 as the effect's plain value (stepped knobs rounded).
+pub fn knob_plain(k: &fx::Knob, norm: f32) -> f32 {
+    let v = range(k).unnormalize(norm.clamp(0., 1.));
+    if k.step >= 1. {
+        (v / k.step).round() * k.step
+    } else {
+        v
+    }
+}
+
+impl SlotParams {
+    fn new(i: usize, s: &fx::SlotSetting) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        let n = i + 1;
+        let kind = Arc::new(AtomicUsize::new(s.kind.map(|k| k + 1).unwrap_or(0)));
+        let spec = |c: usize| c.checked_sub(1).and_then(|k| fx::SPECS.get(k));
+        let knob = |j: usize| {
+            let kind = kind.clone();
+            let def = s.kind.map(|k| knob_norm(&fx::SPECS[k].knobs[j], s.s.k[j])).unwrap_or(0.5);
+            FloatParam::new(&format!("Slot {n} knob {}", j + 1), def, FloatRange::Linear { min: 0., max: 1. }).with_value_to_string(Arc::new(move |v| {
+                match spec(kind.load(Relaxed)) {
+                    Some(sp) => format!("{} {}", sp.knobs[j].name, fx::text(sp.knobs[j].fmt, knob_plain(&sp.knobs[j], v))),
+                    None => format!("{:.0}%", v * 100.),
+                }
+            }))
+        };
+        let kind_cb = kind.clone();
+        let kind_mode = kind.clone();
+        Self {
+            fx: IntParam::new(&format!("Slot {n} effect"), s.kind.map(|k| k as i32 + 1).unwrap_or(0), IntRange::Linear { min: 0, max: fx::N as i32 })
+                .with_value_to_string(Arc::new(|v| if v <= 0 { "Empty".into() } else { fx::SPECS[(v as usize - 1).min(fx::N - 1)].name.into() }))
+                .with_callback(Arc::new(move |v| kind_cb.store(v.max(0) as usize, Relaxed)))
+                .non_automatable(),
+            on: BoolParam::new(&format!("Slot {n} on"), s.s.on),
+            mode: IntParam::new(&format!("Slot {n} mode"), s.s.mode as i32, IntRange::Linear { min: 0, max: 7 })
+                .with_value_to_string(Arc::new(move |v| match spec(kind_mode.load(Relaxed)) {
+                    Some(sp) => sp.modes[(v.max(0) as usize).min(sp.modes.len() - 1)].into(),
+                    None => v.to_string(),
+                })),
+            k1: knob(0),
+            k2: knob(1),
+            k3: knob(2),
+            k4: knob(3),
+            mix: FloatParam::new(&format!("Slot {n} mix"), if s.kind.is_some() { s.s.mix } else { 100. }, FloatRange::Linear { min: 0., max: 100. })
+                .with_unit("%")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+        }
+    }
+
+    pub fn knob(&self, j: usize) -> &FloatParam {
+        [&self.k1, &self.k2, &self.k3, &self.k4][j]
+    }
+
+    /// The effect in the slot, if any.
+    pub fn kind(&self) -> Option<usize> {
+        let v = self.fx.value();
+        (v >= 1 && v as usize <= fx::N).then(|| v as usize - 1)
+    }
+
+    /// What the slot plays now, in plain values.
+    pub fn setting(&self) -> fx::SlotSetting {
+        match self.kind() {
+            None => fx::SlotSetting::default(),
+            Some(k) => {
+                let sp = &fx::SPECS[k];
+                fx::SlotSetting {
+                    kind: Some(k),
+                    s: fx::Setting {
+                        on: self.on.value(),
+                        mode: (self.mode.value().max(0) as usize).min(sp.modes.len() - 1),
+                        k: std::array::from_fn(|j| knob_plain(&sp.knobs[j], self.knob(j).value())),
+                        mix: self.mix.value(),
+                    },
+                }
+            }
+        }
+    }
 }
 
 fn percent(name: &str, v: f32, min: f32) -> FloatParam {
@@ -147,7 +271,17 @@ fn seconds(name: &str, v: f32, min: f32, max: f32) -> FloatParam {
 
 impl Default for CoilParams {
     fn default() -> Self {
-        let p = presets::FACTORY[0];
+        #[allow(unused_mut)]
+        let mut p = presets::FACTORY[0];
+        // Dev only: COIL_FX=1 starts the demo with five effects in the rack (TAPE off), for
+        // screenshots; COIL_FX=2 with two (DIODE, CHORUS) and three empty slots.
+        #[cfg(feature = "demo")]
+        if let Ok(v) = std::env::var("COIL_FX") {
+            let kinds: &[usize] = if v == "2" { &[fx::DIODE, fx::CHORUS] } else { &[fx::DIODE, fx::TAPE, fx::CHORUS, fx::MOBIUS, fx::DELAY] };
+            for (i, &k) in kinds.iter().enumerate() {
+                p.fx.slots[i] = fx::SlotSetting { kind: Some(k), s: fx::Setting { on: k != fx::TAPE || v == "2", ..fx::defaults(k) } };
+            }
+        }
         Self {
             twist: FloatParam::new("Twist", p.twist, FloatRange::Linear { min: 0.0, max: 200.0 })
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
@@ -199,6 +333,8 @@ impl Default for CoilParams {
                 .with_unit(" dB")
                 .with_value_to_string(formatters::v2s_f32_rounded(1)),
             mts_esp: BoolParam::new("MTS-ESP", true),
+            slots: std::array::from_fn(|i| SlotParams::new(i, &p.fx.slots[i])),
+            fx_lock: BoolParam::new("Lock effects", false).non_automatable(),
             preset: Arc::new(RwLock::new(p.name.to_owned())),
             editor_state: EguiState::from_size(editor::WIDTH as u32, editor::HEIGHT as u32),
         }
@@ -214,11 +350,23 @@ impl CoilParams {
     pub fn settings(&self) -> Settings {
         presets::settings(&presets::capture(self), self.mts_esp.value())
     }
+
+    /// The rack as it plays now.
+    pub fn fx_settings(&self) -> fx::FxSettings {
+        let mut out = fx::FxSettings::default();
+        for (o, sp) in out.slots.iter_mut().zip(&self.slots) {
+            *o = sp.setting();
+        }
+        out
+    }
 }
 
 pub struct Coil {
     params: Arc<CoilParams>,
     engine: Engine,
+    fx: fx::Chain,
+    /// The latency told to the host (samples).
+    latency: u32,
     view: Arc<view::View>,
     #[cfg(feature = "demo")]
     demo_t: u64,
@@ -229,6 +377,8 @@ impl Default for Coil {
         Self {
             params: Arc::new(CoilParams::default()),
             engine: Engine::new(48_000.0, Some(tuning::MtsClient::new())),
+            fx: fx::Chain::new(48_000.0),
+            latency: 0,
             view: Arc::new(view::View::default()),
             #[cfg(feature = "demo")]
             demo_t: 0,
@@ -277,11 +427,14 @@ impl Plugin for Coil {
 
     fn initialize(&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _context: &mut impl InitContext<Self>) -> bool {
         self.engine.set_sample_rate(config.sample_rate);
+        self.fx = fx::Chain::new(config.sample_rate);
+        self.fx.settle(&self.params.fx_settings(), &fx::Clock { tempo: 120., beat: None });
         true
     }
 
     fn reset(&mut self) {
         self.engine.reset();
+        self.fx.reset();
     }
 
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
@@ -350,10 +503,31 @@ impl Plugin for Coil {
             event = context.next_event();
         }
 
+        // OUTPUT first (coil#23 follow-up, 2026-12-17): it is each preset's level trim, and the
+        // coil alone peaks up to +12 dBFS on big chords. The rack gets the levelled sound, so the
+        // effects see the level you hear (about −2 dBFS peaks on a piano part).
         for i in 0..len {
             let g = util::db_to_gain(self.params.output.smoothed.next());
-            left[i] = limit(left[i] * g);
-            right[i] = limit(right[i] * g);
+            left[i] *= g;
+            right[i] *= g;
+        }
+
+        let transport = context.transport();
+        let clock = fx::Clock {
+            tempo: transport.tempo.unwrap_or(120.0) as f32,
+            beat: if transport.playing { transport.pos_beats() } else { None },
+        };
+        self.fx.process(left, right, &self.params.fx_settings(), &clock);
+        // DIODE looks ahead: the host is told while it is in the rack.
+        let latency = self.fx.latency();
+        if latency != self.latency {
+            self.latency = latency;
+            context.set_latency_samples(latency);
+        }
+
+        for i in 0..len {
+            left[i] = limit(left[i]);
+            right[i] = limit(right[i]);
         }
 
         if self.params.editor_state.is_open() {

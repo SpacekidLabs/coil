@@ -1,0 +1,6 @@
+The four free SpaceKidLabs signature effects, copied into engines/ on 2026-12-17 in their CPU-light versions.
+Source commits:
+odd-diode a2edc25
+chorus 6b71d81
+reverb bec1fc0
+delay f6b99d4

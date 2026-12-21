@@ -4,7 +4,8 @@
 //! A preset sets every knob and the voicing (not MTS-ESP, which follows the setup).
 
 use crate::engine::{Mode, Series, Settings};
-use crate::{CoilParams, SeriesChoice, Voicing};
+use crate::fx::{self, rack, slot, FxSettings, SlotSetting};
+use crate::{CoilParams, SeriesChoice, SlotParams, Voicing};
 use nih_plug::prelude::*;
 use std::fs;
 use std::path::PathBuf;
@@ -42,7 +43,10 @@ pub struct Preset {
     pub ripple_density: f32,
     pub ripple_rate: f32,
     pub output: f32,
+    /// The EFFECTS rack (fx.rs): five slots. The coil presets leave it empty.
+    pub fx: FxSettings,
 }
+
 
 const BASE: Preset = Preset {
     name: "Init",
@@ -73,9 +77,11 @@ const BASE: Preset = Preset {
     ripple_density: 9.0,
     ripple_rate: 0.2,
     output: -3.0,
+    fx: fx::EMPTY,
 };
 
-pub const FACTORY: [Preset; 32] = [
+/// The coil presets (0.0.1–0.0.6), effects off.
+const SOUNDS: [Preset; 34] = [
     Preset { name: "First Coil", output: -6.0, ..BASE },
     // The five ear-test takes (DIRICHLET, 2026-12-08).
     Preset {
@@ -246,7 +252,78 @@ pub const FACTORY: [Preset; 32] = [
         attack: 0.01, decay: 0.8, sustain: 0.75, release: 0.3, voicing: Voicing::Mono, glide: 0.04,
         spread: 0.4, cutoff: 11_000.0, output: 2.0, ..BASE
     },
+    // Release round (NAPKIN "COIL · presets" round 4, 2026-12-20).
+    Preset {
+        name: "Kalimba",
+        series: SeriesChoice::NoThirds, stretch: 0.18, twist_env: 25.0, twist_decay: 0.08, bright: 0.55,
+        bright_env: 0.4, bright_decay: 0.15, attack: 0.001, decay: 0.9, sustain: 0.0, release: 0.6, spread: 0.3, ..BASE
+    },
+    Preset {
+        name: "Squelch Bass",
+        twist_env: 120.0, twist_decay: 0.12, bright: 0.7, bright_env: 0.5, bright_decay: 0.15, attack: 0.002,
+        decay: 0.3, sustain: 0.5, release: 0.08, voicing: Voicing::Mono, glide: 0.05, spread: 0.0, cutoff: 1_100.0,
+        reso: 0.6, output: -1.0, ..BASE
+    },
 ];
+
+/// Presets that use the effects (ear test round 3, 2026-12-16), moved into the rack on
+/// 2026-12-17: each old effect became its rack effect, with the old values
+/// where the rack effect has the same knob. Old DRIVE ("Warm Edge") is DIODE SI·GE at 47 nF;
+/// old CHORUS's AGE
+/// moved DEPTH, WIDTH and AGE together; old DELAY (Hi-Fi Tape) is DELAY TAPE, tone open.
+/// OUTPUT moved by the level change on Georgia on My Mind (examples/levels.rs, song peak and
+/// line RMS against 0.0.9). Since 0.0.11 OUTPUT comes before the rack: DIODE's DRIVE moved
+/// by minus the preset's OUTPUT, so the diodes are hit as hard as before.
+const WITH_FX: [Preset; 9] = [
+    Preset { name: "Driven Sub", output: 6.0, fx: rack(&[slot(fx::DIODE, 4, [12., 47., 0., 10.], 100.)]), ..SOUNDS[24] },
+    Preset { name: "Mobius Pad", output: -3.4, fx: rack(&[slot(fx::MOBIUS, 0, [0.1, 90., 30., 100.], 100.)]), ..SOUNDS[8] },
+    Preset { name: "Worn Drone", output: -2.8, fx: rack(&[
+        slot(fx::TAPE, 0, [90., 50., 9_000., 10.], 100.),
+        slot(fx::MOBIUS, 0, [0.05, 100., 40., 100.], 100.),
+    ]), ..SOUNDS[9] },
+    Preset { name: "Space Choir", output: -7.1, fx: rack(&[
+        slot(fx::CHORUS, 0, [0.6, 31., 90., 55.], 26.25),
+        slot(fx::DELAY, 0, [11., 60., 16_000., 50.], 35.),
+    ]), ..SOUNDS[28] },
+    // Release round (2026-12-20).
+    Preset { name: "Fuzz Lead", fx: rack(&[
+        slot(fx::DIODE, 2, [20., 47., 10., 30.], 100.),
+        slot(fx::DELAY, 0, [6., 35., 4_000., 60.], 22.),
+    ]), output: 2.5, ..SOUNDS[31] },
+    Preset { name: "Reverse Swell", fx: rack(&[
+        slot(fx::DELAY, 3, [9., 40., 8_000., 80.], 35.),
+        slot(fx::REVERB, 1, [5.0, 30., 7_000., 0.], 28.),
+    ]), ..SOUNDS[30] },
+    Preset { name: "Hot Organ", fx: rack(&[
+        slot(fx::DIODE, 1, [10., 22., 0., 20.], 100.),
+        slot(fx::CHORUS, 1, [5.5, 45., 80., 40.], 50.),
+    ]), output: -4.2, ..SOUNDS[27] },
+    Preset { name: "Chorus Strings", fx: rack(&[
+        slot(fx::CHORUS, 0, [0.35, 70., 90., 30.], 45.),
+        slot(fx::REVERB, 1, [3.0, 30., 6_500., 0.], 20.),
+    ]), output: -6.8, ..SOUNDS[29] },
+    Preset { name: "Moving Drone", fx: rack(&[
+        slot(fx::TAPE, 0, [60., 25., 8_000., 15.], 100.),
+        slot(fx::REVERB, 6, [12.0, 80., 6_000., 0.], 40.),
+    ]), output: -1.8, ..SOUNDS[9] },
+];
+
+const fn join<const A: usize, const B: usize, const C: usize>(a: [Preset; A], b: [Preset; B]) -> [Preset; C] {
+    assert!(A + B == C);
+    let mut out = [BASE; C];
+    let mut i = 0;
+    while i < A {
+        out[i] = a[i];
+        i += 1;
+    }
+    while i < C {
+        out[i] = b[i - A];
+        i += 1;
+    }
+    out
+}
+
+pub const FACTORY: [Preset; 43] = join(SOUNDS, WITH_FX);
 
 /// The engine's settings for these values.
 pub fn settings(p: &Preset, mts: bool) -> Settings {
@@ -292,6 +369,15 @@ pub fn settings(p: &Preset, mts: bool) -> Settings {
 /// Sets every parameter of `preset`, as one host gesture per parameter.
 pub fn apply(setter: &ParamSetter, params: &CoilParams, preset: &Preset) {
     apply_named(setter, params, preset, preset.name);
+}
+
+/// What the editor loads (a preset, or RANDOM): with LOCK EFFECTS on, the rack stays as it is.
+pub fn load(setter: &ParamSetter, params: &CoilParams, preset: &Preset, name: &str) {
+    if params.fx_lock.value() {
+        apply_named(setter, params, &with_fx_of(*preset, &capture(params)), name);
+    } else {
+        apply_named(setter, params, preset, name);
+    }
 }
 
 /// A user's preset: a name and the same values.
@@ -348,14 +434,40 @@ pub fn apply_named(setter: &ParamSetter, params: &CoilParams, preset: &Preset, n
     each_float!(go);
     set(setter, &params.voicing, preset.voicing);
     set(setter, &params.series, preset.series);
+    for (sp, sl) in params.slots.iter().zip(&preset.fx.slots) {
+        set_slot(setter, sp, sl);
+    }
     if let Ok(mut current) = params.preset.write() {
         *current = name.to_owned();
     }
 }
 
+/// Puts `sl` into a slot's parameters (an empty slot keeps its old knobs, unheard).
+pub fn set_slot(setter: &ParamSetter, sp: &SlotParams, sl: &SlotSetting) {
+    set(setter, &sp.fx, sl.kind.map(|k| k as i32 + 1).unwrap_or(0));
+    if let Some(k) = sl.kind {
+        let spec = &fx::SPECS[k];
+        set(setter, &sp.on, sl.s.on);
+        set(setter, &sp.mode, sl.s.mode as i32);
+        for j in 0..fx::KNOBS {
+            let p = sp.knob(j);
+            setter.begin_set_parameter(p);
+            setter.set_parameter_normalized(p, crate::knob_norm(&spec.knobs[j], sl.s.k[j]));
+            setter.end_set_parameter(p);
+        }
+        set(setter, &sp.mix, sl.s.mix);
+    }
+}
+
 /// The knobs as they are now.
 pub fn capture(params: &CoilParams) -> Preset {
-    let mut p = Preset { name: "", voicing: params.voicing.value(), series: params.series.value(), ..BASE };
+    let mut p = Preset {
+        name: "",
+        voicing: params.voicing.value(),
+        series: params.series.value(),
+        fx: params.fx_settings(),
+        ..BASE
+    };
     macro_rules! go {
         ($f:ident, $k:literal) => {
             p.$f = params.$f.value()
@@ -363,6 +475,18 @@ pub fn capture(params: &CoilParams) -> Preset {
     }
     each_float!(go);
     p
+}
+
+/// `p` with the rack taken from `from` (LOCK EFFECTS).
+pub fn with_fx_of(p: Preset, from: &Preset) -> Preset {
+    let mut out = *from;
+    macro_rules! go {
+        ($f:ident, $k:literal) => {
+            out.$f = p.$f
+        };
+    }
+    each_float!(go);
+    Preset { name: p.name, voicing: p.voicing, series: p.series, ..out }
 }
 
 const EXTENSION: &str = "json";
@@ -397,6 +521,7 @@ pub fn to_json(name: &str, p: &Preset) -> String {
         };
     }
     each_float!(go);
+    m.insert("rack".into(), rack_json(&p.fx));
     serde_json::to_string_pretty(&serde_json::Value::Object(m)).unwrap_or_default()
 }
 
@@ -447,7 +572,128 @@ pub fn from_json(text: &str) -> Option<Saved> {
         }};
     }
     each_float!(go);
+    p.fx = match v.get("rack") {
+        Some(r) => rack_from_json(r),
+        // Saved by 0.0.7–0.0.9: the six fixed effects, moved into the rack.
+        None => old_effects(&v),
+    };
     Some(Saved { name, values: p })
+}
+
+/// The rack as JSON: five entries, null for an empty slot. Effects and modes by name.
+fn rack_json(r: &FxSettings) -> serde_json::Value {
+    serde_json::Value::Array(
+        r.slots
+            .iter()
+            .map(|sl| match sl.kind {
+                None => serde_json::Value::Null,
+                Some(k) => {
+                    let sp = &fx::SPECS[k];
+                    let mut m = serde_json::Map::new();
+                    m.insert("effect".into(), sp.name.into());
+                    m.insert("on".into(), sl.s.on.into());
+                    m.insert("mode".into(), sp.modes[sl.s.mode.min(sp.modes.len() - 1)].into());
+                    for j in 0..fx::KNOBS {
+                        m.insert(sp.knobs[j].name.to_lowercase(), serde_json::json!(sl.s.k[j]));
+                    }
+                    m.insert("mix".into(), serde_json::json!(sl.s.mix));
+                    serde_json::Value::Object(m)
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Reads a rack: unknown effects leave their slot empty, missing values are the effect's
+/// defaults, every value is clamped to its knob, an effect a second time is dropped.
+fn rack_from_json(v: &serde_json::Value) -> FxSettings {
+    let mut out = fx::EMPTY;
+    let Some(list) = v.as_array() else { return out };
+    for (i, e) in list.iter().take(fx::SLOTS).enumerate() {
+        let Some(name) = e.get("effect").and_then(|x| x.as_str()) else { continue };
+        let Some(k) = fx::SPECS.iter().position(|s| s.name.eq_ignore_ascii_case(name)) else { continue };
+        if out.slots.iter().any(|s| s.kind == Some(k)) {
+            continue;
+        }
+        let sp = &fx::SPECS[k];
+        let mut s = fx::defaults(k);
+        let num = |key: &str| e.get(key).and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite());
+        s.on = e.get("on").and_then(|x| x.as_bool()).unwrap_or(true);
+        if let Some(m) = e.get("mode").and_then(|x| x.as_str()).and_then(|m| sp.modes.iter().position(|n| n.eq_ignore_ascii_case(m))) {
+            s.mode = m;
+        }
+        for j in 0..fx::KNOBS {
+            let kn = &sp.knobs[j];
+            s.k[j] = num(&kn.name.to_lowercase()).unwrap_or(kn.def).clamp(kn.min, kn.max);
+        }
+        s.mix = num("mix").unwrap_or(sp.mix).clamp(0., 100.);
+        out.slots[i] = SlotSetting { kind: Some(k), s };
+    }
+    out
+}
+
+/// A preset file from COIL 0.0.7–0.0.9 (six fixed effects in an order): each effect that was on
+/// goes into the rack in its place, as the factory presets were moved (see WITH_FX). Effects the
+/// rack does not have are left out.
+fn old_effects(v: &serde_json::Value) -> FxSettings {
+    let f = |k: &str, d: f32| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite()).unwrap_or(d);
+    let on = |k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let code = v.get("fx_order").and_then(|x| x.as_i64()).unwrap_or(0).clamp(0, 719) as usize;
+    // The old order code (Lehmer, 6 effects: DRIVE CRUSH TAPE CHORUS PHASER DELAY).
+    let mut left = vec![0usize, 1, 2, 3, 4, 5];
+    let mut order = Vec::new();
+    let mut c = code;
+    for f_ in [120, 24, 6, 2, 1, 1] {
+        let k = (c / f_).min(left.len() - 1);
+        c %= f_;
+        order.push(left.remove(k));
+    }
+    let mut slots = Vec::new();
+    for e in order {
+        let s = match e {
+            0 if on("drive_on") => slot(fx::DIODE, 4, [f("drive", 0.35) * 30., 47., 0., 10.], f("drive_mix", 1.) * 100.),
+            2 if on("tape_on") => slot(fx::TAPE, 0, [f("tape_wow", 0.35) * 100., f("tape_flutter", 0.2) * 100., 9_000., 10.], f("tape_mix", 1.) * 100.),
+            3 if on("chorus_on") => {
+                let a = f("chorus_depth", 0.4).clamp(0., 1.);
+                slot(fx::CHORUS, 0, [f("chorus_rate", 0.6).clamp(0.03, 8.), lerp(20., 42., a), lerp(100., 80., a), lerp(10., 100., a)], f("chorus_mix", 0.5) * lerp(50., 55., a))
+            }
+            4 if on("phase_on") => {
+                let (rate, depth, fb) = (f("phase_rate", 0.3), f("phase_depth", 0.6), f("phase_feedback", 0.3));
+                // Only MÖBIUS is in the rack.
+                match v.get("phase_mode").and_then(|x| x.as_str()) {
+                    Some("mobius") => slot(fx::MOBIUS, 0, [rate.clamp(0.02, 5.), depth * 100., fb * 100., 100.], 100.),
+                    _ => continue,
+                }
+            }
+            5 if on("delay_on") => {
+                // Old note values (1/32 … 1/1) by length; FREE times as the nearest note at 120 BPM.
+                let beats = if v.get("delay_sync").and_then(|x| x.as_bool()).unwrap_or(true) {
+                    const OLD: [f32; 13] = [0.125, 1. / 6., 0.25, 0.375, 1. / 3., 0.5, 0.75, 2. / 3., 1., 1.5, 2., 3., 4.];
+                    OLD[(f("delay_div", 6.).max(0.) as usize).min(12)]
+                } else {
+                    f("delay_time", 0.375) * 2.
+                };
+                let note = (0..fx::NOTES.len()).min_by(|&a, &b| (fx::NOTES[a].1 - beats).abs().total_cmp(&(fx::NOTES[b].1 - beats).abs())).unwrap_or(6);
+                let dub = v.get("delay_dub").and_then(|x| x.as_bool()).unwrap_or(false);
+                slot(fx::DELAY, if dub { 2 } else { 0 }, [note as f32, f("delay_feedback", 0.45) * 100., 16_000., 50.], f("delay_mix", 0.3) * 100.)
+            }
+            _ => continue,
+        };
+        slots.push(s);
+    }
+    let mut out = rack(&slots);
+    // Clamp as a file read would.
+    for sl in out.slots.iter_mut() {
+        if let Some(k) = sl.kind {
+            for j in 0..fx::KNOBS {
+                let kn = &fx::SPECS[k].knobs[j];
+                sl.s.k[j] = sl.s.k[j].clamp(kn.min, kn.max);
+            }
+            sl.s.mix = sl.s.mix.clamp(0., 100.);
+        }
+    }
+    out
 }
 
 /// A name with no path characters or control characters, at most 40 characters.
@@ -574,7 +820,45 @@ pub fn random(mut r: impl FnMut() -> f32, name: &'static str) -> Preset {
         ripple_density: pick(r(), 4.0, 16.0),
         ripple_rate: if r() < 0.3 { 0.0 } else { exp(r(), 0.05, 1.5) },
         output: -4.0,
+        fx: random_rack(&mut r),
+        ..BASE
     }
+}
+
+/// A random rack for RANDOM: none to three effects in a sensible order (drive and tone shaping
+/// first, then movement, then echoes and space), knobs near their defaults so it stays playable.
+pub fn random_rack(mut r: impl FnMut() -> f32) -> FxSettings {
+    // Each effect's place in the chain.
+    const RANK: [(usize, u8); 6] = [(fx::DIODE, 0), (fx::MOBIUS, 3), (fx::TAPE, 3), (fx::CHORUS, 4), (fx::DELAY, 5), (fx::REVERB, 6)];
+    let x = r();
+    let n = if x < 0.3 { 0 } else if x < 0.65 { 1 } else if x < 0.9 { 2 } else { 3 };
+    let mut pool: Vec<(usize, u8)> = RANK.to_vec();
+    let mut picked: Vec<(usize, u8)> = Vec::new();
+    for _ in 0..n {
+        let i = ((r() * pool.len() as f32) as usize).min(pool.len() - 1);
+        picked.push(pool.remove(i));
+    }
+    picked.sort_by_key(|e| e.1);
+    let mut slots = Vec::new();
+    for (k, _) in picked {
+        let sp = &fx::SPECS[k];
+        let mut s = fx::defaults(k);
+        s.mode = ((r() * sp.modes.len() as f32) as usize).min(sp.modes.len() - 1);
+        for j in 0..fx::KNOBS {
+            let kn = &sp.knobs[j];
+            let norm = (crate::knob_norm(kn, kn.def) + (r() - 0.5) * 0.5).clamp(0., 1.);
+            s.k[j] = crate::knob_plain(kn, norm);
+        }
+        match k {
+            // Fuzz from a little to a lot, never the top.
+            fx::DIODE => s.k[0] = 4. + 16. * r(),
+            fx::DELAY => s.mix = 15. + 25. * r(),
+            fx::REVERB => s.mix = 12. + 28. * r(),
+            _ => {}
+        }
+        slots.push(fx::SlotSetting { kind: Some(k), s });
+    }
+    rack(&slots)
 }
 
 #[cfg(test)]
@@ -588,6 +872,81 @@ mod tests {
             assert_eq!(back.name, "Mine");
             assert_eq!(back.values, Preset { name: "", ..p });
         }
+    }
+
+    #[test]
+    fn the_rack_survives_json() {
+        let p = Preset {
+            name: "",
+            fx: rack(&[
+                slot(fx::DIODE, 3, [12., 30., 10., 0.], 80.),
+                slot(fx::MOBIUS, 0, [0.4, 50., 20., 0.], 60.),
+                fx::SlotSetting { kind: Some(fx::REVERB), s: fx::Setting { on: false, ..fx::defaults(fx::REVERB) } },
+            ]),
+            ..FACTORY[5]
+        };
+        let mut p = p;
+        p.fx.slots[4] = slot(fx::DELAY, 2, [3., 30., 4_000., 20.], 40.);
+        assert_eq!(from_json(&to_json("Fx", &p)).unwrap().values, p);
+        // Presets saved before the effects load with an empty rack.
+        let old = from_json(r#"{"name":"old","twist":10}"#).unwrap().values;
+        assert_eq!(old.fx, fx::EMPTY);
+    }
+
+    #[test]
+    fn old_effect_files_move_into_the_rack() {
+        // 0.0.9's Space Choir as a file: CHORUS then DELAY (order 0), the rest off.
+        let old = r#"{"name":"o","chorus_on":true,"chorus_depth":0.5,"chorus_mix":0.5,"chorus_rate":0.6,
+            "delay_on":true,"delay_div":10,"delay_feedback":0.6,"delay_mix":0.35,"delay_sync":true,"fx_order":0}"#;
+        let p = from_json(old).unwrap().values;
+        let want = FACTORY.iter().find(|f| f.name == "Space Choir").unwrap().fx;
+        for (a, b) in p.fx.slots.iter().zip(&want.slots) {
+            assert_eq!((a.kind, a.s.mode, a.s.on), (b.kind, b.s.mode, b.s.on));
+            for (x, y) in a.s.k.iter().chain([&a.s.mix]).zip(b.s.k.iter().chain([&b.s.mix])) {
+                assert!((x - y).abs() < 1e-3, "{x} vs {y}");
+            }
+        }
+        // An order: DELAY first (code 600 = DELAY, DRIVE, CRUSH, TAPE, CHORUS, PHASER), Möbius.
+        let old = r#"{"name":"o","delay_on":true,"phase_on":true,"phase_mode":"mobius","fx_order":600}"#;
+        let p = from_json(old).unwrap().values;
+        assert_eq!(p.fx.slots[0].kind, Some(fx::DELAY));
+        assert_eq!(p.fx.slots[1].kind, Some(fx::MOBIUS));
+        assert_eq!(p.fx.slots[2].kind, None);
+    }
+
+    #[test]
+    fn a_bad_rack_is_cleaned() {
+        let p = from_json(r#"{"name":"x","rack":[{"effect":"chorus","mix":900},{"effect":"CHORUS"},{"effect":"nope"},null,{"effect":"DELAY","time":99}]}"#).unwrap().values;
+        assert_eq!(p.fx.slots[0].kind, Some(fx::CHORUS));
+        assert_eq!(p.fx.slots[0].s.mix, 100.);
+        assert_eq!(p.fx.slots[1].kind, None, "an effect only once");
+        assert_eq!(p.fx.slots[2].kind, None);
+        assert_eq!(p.fx.slots[4].s.k[0], 13.);
+    }
+
+    #[test]
+    fn random_racks_are_clean() {
+        let mut x = 12345u32;
+        let mut r = move || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as f32 / u32::MAX as f32
+        };
+        let mut seen = [false; fx::N];
+        for _ in 0..500 {
+            let rk = random_rack(&mut r);
+            let (order, n) = rk.order();
+            assert!(n <= 3);
+            assert_eq!(rk.slots.iter().filter(|s| s.kind.is_some()).count(), n, "no effect twice");
+            for &k in &order[..n] {
+                seen[k] = true;
+            }
+            // Survives a file (every value in range).
+            let p = Preset { name: "", fx: rk, ..FACTORY[0] };
+            assert_eq!(from_json(&to_json("r", &p)).unwrap().values.fx, rk);
+        }
+        assert_eq!(seen.iter().filter(|&&s| s).count(), fx::N, "every effect comes up");
     }
 
     #[test]
