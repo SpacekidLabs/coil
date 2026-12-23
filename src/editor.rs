@@ -1137,11 +1137,12 @@ fn preset_menu(
         let i = FACTORY.len() + first + j;
         let r = Rect::from_min_size(mine.min + vec2(4., 26. + 24. * j as f32), vec2(222., 24.));
         let x = Rect::from_min_size(r.right_top() - vec2(24., 0.), vec2(24., 24.));
-        let x_resp = ui.interact(x, Id::new("preset-del").with(first + j), Sense::click()).on_hover_text("delete this preset");
+        // The row first: egui gives a click to the later of two that overlap, so the × must be last.
         let resp = ui.interact(r, Id::new("preset-row").with(i), Sense::click());
+        let x_resp = ui.interact(x, Id::new("preset-del").with(first + j), Sense::click()).on_hover_text("delete this preset");
         if Some(i) == index {
             painter.rect_filled(r, 0, ORANGE);
-        } else if resp.hovered() {
+        } else if resp.hovered() || x_resp.hovered() {
             painter.rect_filled(r, 0, TRACK.gamma_multiply(0.6));
         }
         painter.text(r.left_center() + vec2(10., 0.), Align2::LEFT_CENTER, &u.name, FontId::proportional(13.),
@@ -1236,6 +1237,68 @@ mod tests {
         assert_eq!(window_size_for(1320.), (1320, 780));
         assert_eq!(window_size_for(10.), (924, 546));
         assert_eq!(window_size_for(9000.), (2640, 1560));
+    }
+
+    /// Counts the edits the host would see.
+    #[derive(Default)]
+    struct Host(std::sync::atomic::AtomicUsize);
+    impl GuiContext for Host {
+        fn plugin_api(&self) -> PluginApi {
+            PluginApi::Vst3
+        }
+        fn request_resize(&self) -> bool {
+            true
+        }
+        unsafe fn raw_begin_set_parameter(&self, _: ParamPtr) {}
+        unsafe fn raw_set_parameter_normalized(&self, _: ParamPtr, _: f32) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        unsafe fn raw_end_set_parameter(&self, _: ParamPtr) {}
+        fn get_state(&self) -> PluginState {
+            unimplemented!()
+        }
+        fn set_state(&self, _: PluginState) {}
+    }
+
+    #[test]
+    fn the_cross_deletes_and_does_not_load() {
+        let dir = std::env::temp_dir().join(format!("coil-cross-{}", std::process::id()));
+        let mut library = Library::at(dir.clone());
+        library.save("Mine", &FACTORY[2]).unwrap();
+        library.save("Other", &FACTORY[3]).unwrap();
+        let (host, p) = (Host::default(), CoilParams::default());
+        let mut st = Ui_ { library, menu: true, ..Default::default() };
+        let before = p.preset.read().unwrap().clone();
+        let ctx = Context::default();
+        style(&ctx);
+        let name = Rect::from_min_size(pos2(300., 36.), vec2(230., 32.));
+        let mut t = 0.;
+        let mut frame = |st: &mut Ui_, events: Vec<Event>| {
+            t += 0.4;
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT))), time: Some(t), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let setter = ParamSetter::new(&host);
+                    let load = |st: &Ui_, i: usize| {
+                        let (u, _) = &st.library.entries[i - FACTORY.len()];
+                        presets::load(&setter, &p, &u.values, &u.name);
+                    };
+                    preset_menu(ui, &setter, &p, st, name, Some(0), None, &load);
+                });
+            });
+        };
+        // The × of the first of your presets, right of the factory list.
+        let x = name.left_bottom() + vec2(456. + 6. + 4. + 222. - 12., 6. + 26. + 12.);
+        let press = |pressed| Event::PointerButton { pos: x, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for e in [vec![], vec![], vec![Event::PointerMoved(x)], vec![press(true)], vec![press(false)], vec![]] {
+            frame(&mut st, e);
+        }
+        let left: Vec<String> = st.library.entries.iter().map(|(u, _)| u.name.clone()).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, ["Other"]);
+        assert_eq!(host.0.load(std::sync::atomic::Ordering::Relaxed), 0, "it loaded a preset");
+        assert_eq!(*p.preset.read().unwrap(), before);
+        assert!(st.menu, "the list stays open");
     }
 }
 
