@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 (2026-12-23)
+
+- MÖBIUS no longer clicks at the end of each sweep (#5). The flip now turns back over the next sweep, as it was meant to, so sounds with MÖBIUS move a little differently after the first one.
+- Switching TAPE or MÖBIUS on no longer starts with a small click (#5).
+- The × beside one of your own presets deletes it (#4). Before, it loaded the preset.
+
 ## 0.1.1 (2026-12-22)
 
 Fixes for the AU (Logic Pro, GarageBand, Ableton Live). The sound is the same.
