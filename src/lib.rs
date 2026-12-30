@@ -8,6 +8,7 @@ use std::sync::{Arc, RwLock};
 mod editor;
 pub mod engine;
 pub mod fx;
+mod folders;
 pub mod presets;
 pub mod tuning;
 mod update_check;

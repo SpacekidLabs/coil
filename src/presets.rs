@@ -6,6 +6,7 @@
 use crate::engine::{Mode, Series, Settings};
 use crate::fx::{self, rack, slot, FxSettings, SlotSetting};
 use crate::{CoilParams, SeriesChoice, SlotParams, Voicing};
+use crate::folders::{self, env_path};
 use nih_plug::prelude::*;
 use std::fs;
 use std::path::PathBuf;
@@ -706,51 +707,56 @@ pub fn clean_name(name: &str) -> String {
     cleaned.trim().trim_matches('.').trim().to_owned()
 }
 
-fn user_folder() -> Option<PathBuf> {
-    let var = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+/// Saved in the first, read from all (see `folders`).
+fn user_folders() -> Vec<PathBuf> {
     if cfg!(target_os = "macos") {
-        var("HOME").map(|h| h.join("Library/Audio/Presets/SpaceKidLabs/COIL"))
+        env_path("HOME").map_or(Vec::new(), |h| folders::mac(&h, "Library/Audio/Presets/SpaceKidLabs/COIL"))
     } else if cfg!(target_os = "windows") {
-        var("APPDATA")
-            .map(|a| a.join("Audio").join("Presets"))
-            .or_else(|| var("USERPROFILE").map(|u| u.join("AppData").join("Roaming").join("Audio").join("Presets")))
-            .map(|p| p.join("SpaceKidLabs").join("COIL"))
+        env_path("APPDATA")
+            .or_else(|| env_path("USERPROFILE").map(|u| u.join("AppData").join("Roaming")))
+            .map(|a| a.join("Audio").join("Presets").join("SpaceKidLabs").join("COIL"))
+            .into_iter()
+            .collect()
     } else {
-        var("XDG_DATA_HOME")
-            .or_else(|| var("HOME").map(|h| h.join(".local/share")))
-            .map(|d| d.join("SpaceKidLabs/COIL/Presets"))
+        folders::linux("SpaceKidLabs/COIL/Presets")
     }
 }
 
 /// The user's presets on disk, sorted by name.
 pub struct Library {
-    dir: Option<PathBuf>,
+    /// Saves go in the first; the others are only read.
+    dirs: Vec<PathBuf>,
     pub entries: Vec<(Saved, PathBuf)>,
 }
 
 impl Library {
     pub fn user() -> Self {
-        Self::at_dir(user_folder())
+        Self::at_dirs(user_folders())
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> Self {
-        Self::at_dir(Some(dir.into()))
+        Self::at_dirs(vec![dir.into()])
     }
 
-    fn at_dir(dir: Option<PathBuf>) -> Self {
-        let mut lib = Self { dir, entries: Vec::new() };
+    fn at_dirs(dirs: Vec<PathBuf>) -> Self {
+        let mut lib = Self { dirs, entries: Vec::new() };
         lib.refresh();
         lib
     }
 
     pub fn refresh(&mut self) {
         self.entries.clear();
-        let Some(files) = self.dir.as_ref().and_then(|d| fs::read_dir(d).ok()) else { return };
-        for path in files.flatten().map(|f| f.path()) {
-            let ok = path.extension().is_some_and(|e| e == EXTENSION)
-                && fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
-            if let Some(saved) = ok.then(|| fs::read_to_string(&path).ok().and_then(|t| from_json(&t))).flatten() {
-                self.entries.push((saved, path));
+        for dir in &self.dirs {
+            let Ok(files) = fs::read_dir(dir) else { continue };
+            let newer = self.entries.len();
+            for path in files.flatten().map(|f| f.path()) {
+                let ok = path.extension().is_some_and(|e| e == EXTENSION)
+                    && fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
+                if let Some(saved) = ok.then(|| fs::read_to_string(&path).ok().and_then(|t| from_json(&t))).flatten() {
+                    if !self.entries[..newer].iter().any(|(s, _)| s.name.eq_ignore_ascii_case(&saved.name)) {
+                        self.entries.push((saved, path));
+                    }
+                }
             }
         }
         self.entries.sort_by_key(|(s, _)| s.name.to_lowercase());
@@ -763,21 +769,29 @@ impl Library {
         if name.is_empty() || FACTORY.iter().any(|f| f.name.eq_ignore_ascii_case(&name)) {
             return None;
         }
-        let dir = self.dir.clone()?;
-        fs::create_dir_all(&dir).ok()?;
-        if let Some((_, old)) = self.entries.iter().find(|(s, _)| s.name.eq_ignore_ascii_case(&name)) {
-            let _ = fs::remove_file(old);
-        }
-        fs::write(dir.join(format!("{name}.{EXTENSION}")), to_json(&name, values)).ok()?;
+        let dir = self.dirs.first()?;
+        // Its own file, if this name is saved already.
+        let old = self.entries.iter().find(|(s, p)| s.name.eq_ignore_ascii_case(&name) && p.parent() == Some(dir));
+        let path = old.map(|(_, p)| p.clone()).unwrap_or_else(|| {
+            let mark = if cfg!(windows) && folders::windows_reserved(&name) { "_" } else { "" };
+            dir.join(format!("{mark}{name}.{EXTENSION}"))
+        });
+        folders::write_whole(&path, &to_json(&name, values)).ok()?;
         self.refresh();
         Some(name)
     }
 
-    /// Deletes the preset's file. Returns whether it went.
+    /// Deletes the preset's file, also an older one of that name in another folder, which would show
+    /// up again. Returns whether it went.
     pub fn delete(&mut self, name: &str) -> bool {
-        let Some((_, path)) = self.entries.iter().find(|(s, _)| s.name == name) else { return false };
-        let gone = fs::remove_file(path).is_ok();
-        self.refresh();
+        let mut gone = false;
+        while let Some((_, path)) = self.entries.iter().find(|(s, _)| s.name.eq_ignore_ascii_case(name)) {
+            gone = fs::remove_file(path).is_ok();
+            self.refresh();
+            if !gone {
+                break;
+            }
+        }
         gone
     }
 }
@@ -979,5 +993,36 @@ mod tests {
         assert!(lib.delete("mine"));
         assert!(lib.entries.is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Saved from inside a sandbox by an older version: it shows, and saving or deleting it works.
+    #[test]
+    fn presets_in_an_old_folder_still_show() {
+        let dir = std::env::temp_dir().join(format!("coil-old-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (new, old) = (dir.join("new"), dir.join("old"));
+        Library::at(&old).save("Before", &FACTORY[3]).unwrap();
+        Library::at(&old).save("Both", &FACTORY[3]).unwrap();
+        let mut l = Library::at_dirs(vec![new.clone(), old.clone()]);
+        l.save("Both", &FACTORY[4]).unwrap();
+        let found: Vec<_> = l.entries.iter().map(|(s, p)| (s.name.as_str(), p.parent().unwrap())).collect();
+        assert_eq!(found, [("Before", old.as_path()), ("Both", new.as_path())]);
+        assert!(l.delete("Both"));
+        assert_eq!(l.entries.len(), 1, "the older one doesn't come back");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_old_preset() {
+        let dir = std::env::temp_dir().join(format!("coil-failed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut l = Library::at(&dir);
+        l.save("Mine", &FACTORY[3]).unwrap();
+        // The new file can't be written: a folder is in its place.
+        fs::create_dir(dir.join("Mine.partial")).unwrap();
+        assert_eq!(l.save("Mine", &FACTORY[4]), None);
+        l.refresh();
+        assert_eq!(l.entries[0].0.values.twist, FACTORY[3].twist);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
